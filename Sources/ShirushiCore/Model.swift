@@ -20,6 +20,19 @@ public enum PaletteColor: String, CaseIterable, Codable, Sendable {
         return CGColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: 1)
     }
 
+    public var displayName: String {
+        switch self {
+        case .red: "赤"
+        case .orange: "橙"
+        case .yellow: "黄"
+        case .green: "緑"
+        case .blue: "青"
+        case .pink: "ピンク"
+        case .white: "白"
+        case .black: "黒"
+        }
+    }
+
     /// テキストの縁取り色。Skitch では明るい色の文字だけ黒で縁取る。
     public var outlineColor: CGColor {
         switch self {
@@ -36,53 +49,152 @@ public enum StrokeWidth: Int, CaseIterable, Codable, Sendable {
     public var points: CGFloat { CGFloat(rawValue) }
 }
 
-/// 座標はすべて元画像のピクセル、左上原点・下向き y。
+/// 線の太さ。置いた時の見た目（pt）と、その時の「1pt あたりの画像ピクセル数」を持つ。
+/// こうしておくと、Retina 画像でも矢じりなどの形が太さ3を基準に正しく比例する。
+public struct Stroke: Equatable, Codable, Sendable {
+    public var width: StrokeWidth
+    /// 置いた時の、表示上 1pt あたりの画像ピクセル数
+    public var unit: CGFloat
+
+    public init(width: StrokeWidth, unit: CGFloat) { self.width = width; self.unit = unit }
+
+    /// 画像ピクセル単位の太さ
+    public var pixels: CGFloat { width.points * unit }
+}
+
+public enum ShapeKind: String, CaseIterable, Codable, Sendable {
+    case rectangle, roundedRectangle, oval
+    public var displayName: String {
+        switch self {
+        case .rectangle: "四角"
+        case .roundedRectangle: "角丸四角"
+        case .oval: "丸"
+        }
+    }
+}
+
+// 座標はすべて元画像のピクセル、左上原点・下向き y（トリミングしても変わらない）。
+
 public struct ArrowObject: Equatable, Codable, Sendable {
     public var id = UUID()
     public var start: CGPoint
     public var end: CGPoint
     public var color: PaletteColor
-    /// 画像ピクセル単位の太さ（置いた時の見た目の太さを換算した値）
-    public var width: CGFloat
+    public var stroke: Stroke
 
-    public init(start: CGPoint, end: CGPoint, color: PaletteColor, width: CGFloat) {
-        self.start = start; self.end = end; self.color = color; self.width = width
+    public init(start: CGPoint, end: CGPoint, color: PaletteColor, stroke: Stroke) {
+        self.start = start; self.end = end; self.color = color; self.stroke = stroke
+    }
+}
+
+public struct LineObject: Equatable, Codable, Sendable {
+    public var id = UUID()
+    public var start: CGPoint
+    public var end: CGPoint
+    public var color: PaletteColor
+    public var stroke: Stroke
+
+    public init(start: CGPoint, end: CGPoint, color: PaletteColor, stroke: Stroke) {
+        self.start = start; self.end = end; self.color = color; self.stroke = stroke
+    }
+}
+
+public struct ShapeObject: Equatable, Codable, Sendable {
+    public var id = UUID()
+    public var kind: ShapeKind
+    /// ドラッグの始点と終点（向きは問わない）
+    public var start: CGPoint
+    public var end: CGPoint
+    public var filled: Bool
+    public var color: PaletteColor
+    public var stroke: Stroke
+
+    public init(kind: ShapeKind, start: CGPoint, end: CGPoint, filled: Bool, color: PaletteColor, stroke: Stroke) {
+        self.kind = kind; self.start = start; self.end = end; self.filled = filled
+        self.color = color; self.stroke = stroke
+    }
+
+    public var rect: CGRect {
+        CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
     }
 }
 
 public struct TextObject: Equatable, Codable, Sendable {
     public var id = UUID()
-    /// 文字の外接矩形の左上
+    /// 文字領域（余白を含む）の左上
     public var origin: CGPoint
     public var text: String
     /// 画像ピクセル単位の文字サイズ
     public var fontSize: CGFloat
+    /// 折り返し幅（画像ピクセル）。nil なら改行でのみ折り返す
+    public var wrapWidth: CGFloat?
     public var color: PaletteColor
 
-    public init(origin: CGPoint, text: String, fontSize: CGFloat, color: PaletteColor) {
-        self.origin = origin; self.text = text; self.fontSize = fontSize; self.color = color
+    public init(origin: CGPoint, text: String, fontSize: CGFloat, wrapWidth: CGFloat? = nil, color: PaletteColor) {
+        self.origin = origin; self.text = text; self.fontSize = fontSize; self.wrapWidth = wrapWidth; self.color = color
     }
 }
 
 public enum Annotation: Equatable, Codable, Sendable {
     case arrow(ArrowObject)
+    case line(LineObject)
+    case shape(ShapeObject)
     case text(TextObject)
 
     public var id: UUID {
         switch self {
         case .arrow(let a): a.id
+        case .line(let l): l.id
+        case .shape(let s): s.id
         case .text(let t): t.id
         }
     }
 
-    public func offsetBy(dx: CGFloat, dy: CGFloat) -> Annotation {
+    public var color: PaletteColor {
         switch self {
-        case .arrow(var a):
-            a.start.x += dx; a.start.y += dy; a.end.x += dx; a.end.y += dy
-            return .arrow(a)
-        case .text(var t):
-            t.origin.x += dx; t.origin.y += dy
-            return .text(t)
+        case .arrow(let a): a.color
+        case .line(let l): l.color
+        case .shape(let s): s.color
+        case .text(let t): t.color
+        }
+    }
+
+    public func offsetBy(dx: CGFloat, dy: CGFloat) -> Annotation {
+        func mv(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + dx, y: p.y + dy) }
+        switch self {
+        case .arrow(var a): a.start = mv(a.start); a.end = mv(a.end); return .arrow(a)
+        case .line(var l): l.start = mv(l.start); l.end = mv(l.end); return .line(l)
+        case .shape(var s): s.start = mv(s.start); s.end = mv(s.end); return .shape(s)
+        case .text(var t): t.origin = mv(t.origin); return .text(t)
+        }
+    }
+
+    /// 貼り付けた複製など、新しい ID を振り直したもの
+    public func withNewID() -> Annotation {
+        switch self {
+        case .arrow(var a): a.id = UUID(); return .arrow(a)
+        case .line(var l): l.id = UUID(); return .line(l)
+        case .shape(var s): s.id = UUID(); return .shape(s)
+        case .text(var t): t.id = UUID(); return .text(t)
+        }
+    }
+
+    public func withColor(_ c: PaletteColor) -> Annotation {
+        switch self {
+        case .arrow(var a): a.color = c; return .arrow(a)
+        case .line(var l): l.color = c; return .line(l)
+        case .shape(var s): s.color = c; return .shape(s)
+        case .text(var t): t.color = c; return .text(t)
+        }
+    }
+
+    /// テキスト以外の太さを変える（unit は置いた時のまま）
+    public func withWidth(_ w: StrokeWidth) -> Annotation {
+        switch self {
+        case .arrow(var a): a.stroke.width = w; return .arrow(a)
+        case .line(var l): l.stroke.width = w; return .line(l)
+        case .shape(var s): s.stroke.width = w; return .shape(s)
+        case .text: return self
         }
     }
 }
@@ -93,10 +205,20 @@ public struct CanvasState {
     /// モザイクをかけた範囲（元画像に直接かける。SPEC 5.5）
     public var mosaics: [CGRect] = []
     public var annotations: [Annotation] = []
+    /// トリミング範囲（元画像のピクセル）。nil なら全体（SPEC 5.6）
+    public var crop: CGRect?
 
     public init(image: LoadedImage) { self.image = image }
 
     public var pixelSize: CGSize { CGSize(width: image.cgImage.width, height: image.cgImage.height) }
+
+    public var fullRect: CGRect { CGRect(origin: .zero, size: pixelSize) }
+
+    /// 書き出し・表示する範囲
+    public var visibleRect: CGRect {
+        guard let c = crop?.integral.intersection(fullRect), !c.isNull, c.width >= 1, c.height >= 1 else { return fullRect }
+        return c
+    }
 
     public func annotation(id: UUID) -> Annotation? { annotations.first { $0.id == id } }
 

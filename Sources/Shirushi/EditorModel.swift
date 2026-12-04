@@ -3,55 +3,72 @@ import ShirushiCore
 import SwiftUI
 
 enum Tool: String, CaseIterable, Identifiable {
-    case arrow, text, mosaic
+    case arrow, text, shape, line, mosaic, crop
     var id: String { rawValue }
     var label: String {
         switch self {
         case .arrow: "矢印"
         case .text: "文字"
+        case .shape: "図形"
+        case .line: "ライン"
         case .mosaic: "モザイク"
+        case .crop: "トリミング"
         }
     }
-    var symbol: String {
+    func symbol(shape: ShapeKind) -> String {
         switch self {
         case .arrow: "arrow.down.left"
         case .text: "textformat"
+        case .shape:
+            switch shape {
+            case .rectangle: "rectangle"
+            case .roundedRectangle: "app"
+            case .oval: "circle"
+            }
+        case .line: "line.diagonal"
         case .mosaic: "checkerboard.rectangle"
+        case .crop: "crop"
         }
     }
 }
 
-/// 1ウィンドウ分の状態（SPEC 5.1: 画像・描き込み・Undo 履歴はウィンドウごとに独立）
+/// 1ウィンドウ分の状態（SPEC 5.1: 画像・描き込み・Undo 履歴・保存先はウィンドウごとに独立）
 @MainActor
 final class EditorModel: ObservableObject {
     @Published private(set) var document: CanvasState? {
         didSet { refreshBaseIfNeeded() }
     }
-    @Published var tool: Tool = .arrow
+    @Published var tool: Tool = .arrow {
+        didSet { if tool != .crop { pendingCrop = nil } }
+    }
+    @Published var shapeKind: ShapeKind = .rectangle
+    @Published var shapeFilled = false
     @Published var color: PaletteColor = .pink
     @Published var width: StrokeWidth = .default
     @Published var selectedID: UUID?
     @Published var clipboardHasImage = false
-    @Published var logLines: [String] = []
+    /// 表示倍率（画像1ピクセル → 何 pt）。nil はウィンドウに合わせる
+    @Published var zoom: CGFloat?
+    /// トリミングツールで選んでいる途中の範囲
+    @Published var pendingCrop: CGRect?
+
+    /// 保存先（2回目以降の Cmd+S は上書き。画像を置き換えたらリセット）
+    @Published private(set) var saveURL: URL?
+    /// 変更の回数と、最後にコピー・保存した時点の回数（閉じる時の確認に使う）
+    @Published private(set) var changeCount = 0
+    private var exportedChangeCount = 0
 
     /// モザイク適用済みの下地（描画のたびに作り直さない）
     private(set) var base: CGImage?
     private var baseKey: (CGImage, [CGRect])?
 
+    /// 今の表示倍率（キャンバスが更新する。貼り付け位置のずらし量などに使う）
+    var displayScale: CGFloat = 1
+
     weak var window: NSWindow?
     var undoManager: UndoManager? { window?.undoManager }
 
-    private var logObserver: NSObjectProtocol?
-
-    init() {
-        logObserver = NotificationCenter.default.addObserver(forName: .spikeLog, object: nil, queue: .main) { [weak self] n in
-            guard let line = n.object as? String else { return }
-            MainActor.assumeIsolated {
-                self?.logLines.append(line)
-                if (self?.logLines.count ?? 0) > 6 { self?.logLines.removeFirst() }
-            }
-        }
-    }
+    var hasUnexportedChanges: Bool { document != nil && changeCount != exportedChangeCount }
 
     private func refreshBaseIfNeeded() {
         guard let doc = document else { base = nil; baseKey = nil; return }
@@ -66,6 +83,7 @@ final class EditorModel: ObservableObject {
     /// 確定した変更。before を Undo 先として積む
     func commit(_ doc: CanvasState?, from before: CanvasState?, actionName: String) {
         document = doc
+        changeCount += 1
         registerUndo(restoring: before, actionName: actionName)
     }
 
@@ -75,7 +93,9 @@ final class EditorModel: ObservableObject {
             MainActor.assumeIsolated {
                 let current = m.document
                 m.document = old
+                m.changeCount += 1
                 if let id = m.selectedID, old?.annotation(id: id) == nil { m.selectedID = nil }
+                m.pendingCrop = nil
                 m.registerUndo(restoring: current, actionName: actionName)
             }
         }
@@ -85,16 +105,115 @@ final class EditorModel: ObservableObject {
     func replaceImage(with image: LoadedImage) {
         let before = document
         selectedID = nil
+        pendingCrop = nil
+        zoom = nil
+        saveURL = nil
         commit(CanvasState(image: image), from: before, actionName: "画像の置き換え")
+        // 取り込んだだけの状態は「未保存の変更」とみなさない（前の画像を戻すには Undo）
+        exportedChangeCount = changeCount
     }
 
-    /// 中身を読まずに、型名の一覧だけで画像の有無を判定する（SPEC 5.8）。
+    func markExported(savedTo url: URL? = nil) {
+        exportedChangeCount = changeCount
+        if let url { saveURL = url }
+    }
+
+    // MARK: - 選択中のオブジェクト
+
+    var selected: Annotation? { selectedID.flatMap { document?.annotation(id: $0) } }
+
+    /// 色・太さの変更は、選択中のオブジェクトにも反映する（Skitch と同じ）
+    func setColor(_ c: PaletteColor) {
+        color = c
+        updateSelected(actionName: "色の変更") { $0.withColor(c) }
+    }
+
+    func setWidth(_ w: StrokeWidth) {
+        width = w
+        updateSelected(actionName: "太さの変更") { $0.withWidth(w) }
+    }
+
+    func setShape(_ kind: ShapeKind) {
+        shapeKind = kind
+        tool = .shape
+        updateSelected(actionName: "図形の変更") {
+            guard case .shape(var s) = $0 else { return $0 }
+            s.kind = kind
+            return .shape(s)
+        }
+    }
+
+    func setShapeFilled(_ filled: Bool) {
+        shapeFilled = filled
+        updateSelected(actionName: "塗りつぶしの変更") {
+            guard case .shape(var s) = $0 else { return $0 }
+            s.filled = filled
+            return .shape(s)
+        }
+    }
+
+    private func updateSelected(actionName: String, _ change: (Annotation) -> Annotation) {
+        guard let doc = document, let a = selected else { return }
+        let b = change(a)
+        guard b != a else { return }
+        var nd = doc
+        nd.replace(b)
+        commit(nd, from: doc, actionName: actionName)
+    }
+
+    /// 選択したオブジェクトの色・太さをツールの表示に合わせる
+    func syncToolSettings(with a: Annotation) {
+        color = a.color
+        switch a {
+        case .arrow(let ar): width = ar.stroke.width
+        case .line(let l): width = l.stroke.width
+        case .shape(let s): width = s.stroke.width; shapeKind = s.kind; shapeFilled = s.filled
+        case .text: break
+        }
+    }
+
+    /// Cmd+V でオブジェクトを貼る。少しずらした複製を追加して選択する（SPEC 5.7）
+    func pasteAnnotations(_ anns: [Annotation]) {
+        guard let doc = document, !anns.isEmpty else { return }
+        let d = 12 / displayScale
+        let added = anns.map { $0.withNewID().offsetBy(dx: d, dy: d) }
+        var nd = doc
+        nd.annotations.append(contentsOf: added)
+        selectedID = added.last?.id
+        commit(nd, from: doc, actionName: "ペースト")
+    }
+
+    func deleteSelected() -> Bool {
+        guard let doc = document, let id = selectedID, doc.annotation(id: id) != nil else { return false }
+        var nd = doc
+        nd.remove(id: id)
+        selectedID = nil
+        commit(nd, from: doc, actionName: "削除")
+        return true
+    }
+
+    // MARK: - トリミング（SPEC 5.6）
+
+    func applyPendingCrop() {
+        guard let doc = document, let rect = pendingCrop else { tool = .arrow; return }
+        var nd = doc
+        let r = rect.integral.intersection(doc.fullRect)
+        nd.crop = (r.isNull || r == doc.fullRect) ? nil : r
+        pendingCrop = nil
+        tool = .arrow
+        if nd.crop != doc.crop { commit(nd, from: doc, actionName: "トリミング") }
+    }
+
+    func cancelPendingCrop() {
+        pendingCrop = nil
+        tool = .arrow
+    }
+
+    // MARK: - クリップボードの確認（中身を読まない。SPEC 5.8）
+
+    /// 型名の一覧だけで画像の有無を判定する。
     /// detectedMetadata(for: [\.contentType]) はファイル参照以外では Cocoa エラー 67587 になったため使わない（2026-12-04 確認）。
-    /// 型名の一覧の参照で確認が出ないかは、確認が有効な環境でまだ検証していない。
     func checkClipboardWithoutReading() {
-        let pb = NSPasteboard.general
-        let found = pb.availableType(from: PasteboardIO.readableTypes)
-        clipboardHasImage = found != nil
-        SpikeLog.log("型名だけ確認: \(found?.rawValue ?? "画像なし")。accessBehavior = \(SpikeLog.accessBehavior)")
+        clipboardHasImage = NSPasteboard.general.availableType(from: PasteboardIO.readableTypes) != nil
     }
 }

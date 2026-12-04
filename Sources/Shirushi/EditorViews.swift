@@ -8,10 +8,12 @@ struct EditorRootView: View {
     let controller: EditorWindowController
 
     var body: some View {
-        HStack(spacing: 0) {
-            ToolbarView(model: model)
+        VStack(spacing: 0) {
+            TopBar(model: model, controller: controller)
             Divider()
-            VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ToolbarView(model: model)
+                Divider()
                 Group {
                     if model.document != nil {
                         CanvasRepresentable(model: model)
@@ -26,59 +28,169 @@ struct EditorRootView: View {
                     }
                     return true
                 }
-                Divider()
-                SpikeStatusView(model: model)
             }
         }
     }
 }
 
-/// Skitch と同じく、道具を上に、色と太さを下部に置く（SPEC 7）
+/// 上部: 左にトリミングの案内、右に倍率・コピー・保存（SPEC 7）
+struct TopBar: View {
+    @ObservedObject var model: EditorModel
+    let controller: EditorWindowController
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if model.tool == .crop {
+                Text("残す範囲をドラッグ → Enter で確定、Esc で取り消し").foregroundStyle(.secondary)
+                Button("確定") { model.applyPendingCrop() }.disabled(model.pendingCrop == nil)
+                Button("取り消し") { model.cancelPendingCrop() }
+            }
+            Spacer()
+            if model.document != nil {
+                HStack(spacing: 2) {
+                    Button { controller.zoomOut(nil) } label: { Image(systemName: "minus.magnifyingglass") }
+                        .help("縮小（Cmd+-）")
+                    Button { controller.zoomToFit(nil) } label: {
+                        Text(model.zoom.map { "\(Int(($0 * (model.document?.image.pixelsPerPoint ?? 1) * 100).rounded()))%" } ?? "全体")
+                            .monospacedDigit().frame(minWidth: 44)
+                    }
+                    .help("ウインドウに合わせる（Cmd+9）")
+                    Button { controller.zoomIn(nil) } label: { Image(systemName: "plus.magnifyingglass") }
+                        .help("拡大（Cmd++）")
+                }
+                .buttonStyle(.borderless)
+            }
+            Button { controller.copyImage(nil) } label: { Label("コピー", systemImage: "doc.on.doc") }
+                .help("画像全体をコピー（Cmd+Shift+C）")
+                .disabled(model.document == nil)
+            Button { controller.saveDocument(nil) } label: { Label("保存", systemImage: "square.and.arrow.down") }
+                .help("PNG で保存（Cmd+S）")
+                .disabled(model.document == nil)
+        }
+        .controlSize(.regular)
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+    }
+}
+
+/// 左の縦ツールバー。Skitch と同じく、道具を上に、色と太さを下部に置く（SPEC 7）
 struct ToolbarView: View {
     @ObservedObject var model: EditorModel
+    @State private var showColors = false
+    @State private var showWidths = false
 
     var body: some View {
         VStack(spacing: 6) {
-            Spacer().frame(height: 8)
+            Spacer().frame(height: 6)
             ForEach(Tool.allCases) { t in
-                Button { model.tool = t } label: {
-                    Image(systemName: t.symbol)
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 36, height: 36)
-                        .foregroundStyle(model.tool == t ? Color.white : Color.secondary)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(model.tool == t ? Color.gray : Color.clear))
+                if t == .shape {
+                    shapeButton
+                } else {
+                    toolButton(t)
                 }
-                .buttonStyle(.plain)
-                .help(t.label)
             }
             Spacer()
             Divider().frame(width: 36)
-            Menu {
-                ForEach(PaletteColor.allCases, id: \.self) { c in
-                    Button(c.rawValue) { model.color = c }
-                }
-            } label: {
+            Button { showColors.toggle() } label: {
                 Circle().fill(Color(cgColor: model.color.cgColor))
-                    .overlay(Circle().stroke(Color.secondary, lineWidth: 1))
-                    .frame(width: 20, height: 20)
+                    .overlay(Circle().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
+                    .frame(width: 22, height: 22)
+                    .frame(width: 36, height: 32)
             }
-            .menuStyle(.button).buttonStyle(.plain).frame(width: 36, height: 30)
+            .buttonStyle(.plain)
             .help("色")
-            Menu {
-                ForEach(StrokeWidth.allCases, id: \.self) { w in
-                    Button("\(w.rawValue) pt") { model.width = w }
-                }
-            } label: {
-                Text("\(model.width.rawValue)").font(.system(size: 12, weight: .bold, design: .rounded))
-                    .frame(width: 26, height: 22)
-                    .background(Circle().stroke(Color.secondary, lineWidth: 1))
+            .popover(isPresented: $showColors, arrowEdge: .trailing) { colorGrid }
+
+            Button { showWidths.toggle() } label: {
+                Capsule().fill(Color.primary.opacity(0.75))
+                    .frame(width: 24, height: max(2, min(model.width.points, 12)))
+                    .frame(width: 36, height: 32)
             }
-            .menuStyle(.button).buttonStyle(.plain).frame(width: 36, height: 30)
+            .buttonStyle(.plain)
             .help("太さ")
+            .popover(isPresented: $showWidths, arrowEdge: .trailing) { widthList }
             Spacer().frame(height: 10)
         }
         .frame(width: 56)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func toolButton(_ t: Tool) -> some View {
+        Button { model.tool = t } label: { toolIcon(t) }
+            .buttonStyle(.plain)
+            .help(t.label)
+    }
+
+    private func toolIcon(_ t: Tool) -> some View {
+        Image(systemName: t.symbol(shape: model.shapeKind))
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: 38, height: 36)
+            .foregroundStyle(model.tool == t ? Color.white : Color.secondary)
+            .background(RoundedRectangle(cornerRadius: 7).fill(model.tool == t ? Color.gray : Color.clear))
+            .contentShape(Rectangle())
+    }
+
+    /// 図形は1つのツールの中で形を選ぶ（SPEC 5.4）
+    private var shapeButton: some View {
+        Menu {
+            ForEach(ShapeKind.allCases, id: \.self) { k in
+                Button { model.setShape(k) } label: {
+                    Label(k.displayName, systemImage: Tool.shape.symbol(shape: k))
+                }
+            }
+            Divider()
+            Toggle("塗りつぶし", isOn: Binding(get: { model.shapeFilled }, set: { model.setShapeFilled($0) }))
+        } label: {
+            toolIcon(.shape)
+        } primaryAction: {
+            model.tool = .shape
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.visible)
+        .frame(width: 44, height: 36)
+        .help("図形（長押しで形と塗りつぶしを選ぶ）")
+    }
+
+    private var colorGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: 4), spacing: 8) {
+            ForEach(PaletteColor.allCases, id: \.self) { c in
+                Button {
+                    model.setColor(c)
+                    showColors = false
+                } label: {
+                    Circle().fill(Color(cgColor: c.cgColor))
+                        .overlay(Circle().stroke(model.color == c ? Color.accentColor : Color.secondary.opacity(0.5),
+                                                 lineWidth: model.color == c ? 3 : 1))
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                .help(c.displayName)
+            }
+        }
+        .padding(12)
+    }
+
+    private var widthList: some View {
+        VStack(spacing: 4) {
+            ForEach(StrokeWidth.allCases, id: \.self) { w in
+                Button {
+                    model.setWidth(w)
+                    showWidths = false
+                } label: {
+                    HStack {
+                        Capsule().fill(Color(cgColor: model.color.cgColor))
+                            .frame(width: 90, height: min(w.points, 24))
+                        Text("\(w.rawValue)").monospacedDigit().frame(width: 24, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(model.width == w ? Color.accentColor.opacity(0.2) : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
     }
 }
 
@@ -87,51 +199,31 @@ struct EmptyStateView: View {
     let controller: EditorWindowController
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
+            Image(systemName: "photo.on.rectangle.angled").font(.system(size: 44)).foregroundStyle(.tertiary)
             Text("Cmd+V で貼り付け").font(.title2.bold())
-            Text("またはファイルを開く（Cmd+O）・ドラッグ＆ドロップ").foregroundStyle(.secondary)
+            Text("ファイルを開く（Cmd+O）か、ここへドラッグ＆ドロップ").foregroundStyle(.secondary)
             if model.clipboardHasImage {
                 Text("クリップボードに画像があります").foregroundStyle(.pink)
             }
             PasteButton(supportedContentTypes: [.png, .tiff, .image]) { providers in
                 DispatchQueue.main.async { controller.pasteFromPasteButton(providers) }
             }
-            GroupBox("検証用") {
-                Button("自作ボタンで読み込む（確認が出るか試す）") { controller.pasteFromCustomButton() }
-                    .padding(4)
-            }
-            .frame(maxWidth: 360)
         }
         .padding()
-    }
-}
-
-struct SpikeStatusView: View {
-    @ObservedObject var model: EditorModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            ForEach(Array(model.logLines.suffix(3).enumerated()), id: \.offset) { _, line in
-                Text(line).lineLimit(1).truncationMode(.middle)
-            }
-            if model.logLines.isEmpty { Text(" ") }
-        }
-        .font(.system(size: 10, design: .monospaced))
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .textSelection(.enabled)
     }
 }
 
 struct CanvasRepresentable: NSViewRepresentable {
     @ObservedObject var model: EditorModel
 
-    func makeNSView(context: Context) -> CanvasView {
-        let v = CanvasView(model: model)
-        DispatchQueue.main.async { v.window?.makeFirstResponder(v) }
+    func makeNSView(context: Context) -> CanvasScrollView {
+        let v = CanvasScrollView(model: model)
+        DispatchQueue.main.async { v.window?.makeFirstResponder(v.canvas) }
         return v
     }
 
-    func updateNSView(_ v: CanvasView, context: Context) { v.needsDisplay = true }
+    func updateNSView(_ v: CanvasScrollView, context: Context) {
+        v.canvas.updateFrameSize()
+    }
 }

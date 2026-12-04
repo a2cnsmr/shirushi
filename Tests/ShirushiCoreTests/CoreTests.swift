@@ -49,7 +49,7 @@ func pixel(_ buf: [UInt8], width: Int, x: Int, y: Int) -> [UInt8] {
 
     var doc = CanvasState(image: loaded)
     doc.annotations = [.arrow(ArrowObject(start: CGPoint(x: 20, y: 20), end: CGPoint(x: 120, y: 60),
-                                          color: .pink, width: 6))]
+                                          color: .pink, stroke: Stroke(width: .w3, unit: 2)))]
     let out = try ImageCodec.load(data: ImageCodec.encode(Renderer.flatten(doc), dpi: loaded.dpi))
 
     #expect(out.cgImage.width == 300 && out.cgImage.height == 200)
@@ -106,7 +106,7 @@ func pixel(_ buf: [UInt8], width: Int, x: Int, y: Int) -> [UInt8] {
     white.setFillColor(CGColor(gray: 1, alpha: 1)); white.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
     var doc = CanvasState(image: LoadedImage(cgImage: white.makeImage()!))
     doc.annotations = [.arrow(ArrowObject(start: CGPoint(x: 10, y: 50), end: CGPoint(x: 190, y: 50),
-                                          color: .pink, width: 3))]
+                                          color: .pink, stroke: Stroke(width: .w3, unit: 1)))]
     doc.mosaics = [CGRect(x: 0, y: 0, width: 200, height: 100)]
     let out = rgba(Renderer.flatten(doc), in: CGColorSpace(name: CGColorSpace.sRGB)!)
     // 矢印の軸の中心はピンクのまま
@@ -117,15 +117,18 @@ func pixel(_ buf: [UInt8], width: Int, x: Int, y: Int) -> [UInt8] {
 
 @Test func arrowHeadMatchesSkitchMeasurements() {
     // 太さ3・長い矢印: 矢じり約35px、全長41px なら約17px
-    #expect(ArrowGeometry.headLength(length: 684, width: 3) == 35)
-    #expect(abs(ArrowGeometry.headLength(length: 41, width: 3) - 17) < 1)
-    let box = ArrowGeometry.path(start: CGPoint(x: 0, y: 100), end: CGPoint(x: 684, y: 100), width: 3).boundingBox
+    let s3 = Stroke(width: .w3, unit: 1)
+    #expect(ArrowGeometry.headLength(length: 684, stroke: s3) == 35)
+    #expect(abs(ArrowGeometry.headLength(length: 41, stroke: s3) - 17) < 1)
+    let box = ArrowGeometry.path(start: CGPoint(x: 0, y: 100), end: CGPoint(x: 684, y: 100), stroke: s3).boundingBox
     #expect(abs(box.height - 35) <= 2)
+    // Retina（1pt = 2px）で置いた矢印は、ピクセルでちょうど2倍（見た目は同じ）
+    #expect(ArrowGeometry.headLength(length: 1368, stroke: Stroke(width: .w3, unit: 2)) == 70)
 }
 
 @Test func hitTestPicksTopmostAndMoves() {
-    let a = Annotation.arrow(ArrowObject(start: CGPoint(x: 0, y: 0), end: CGPoint(x: 100, y: 0), color: .red, width: 3))
-    let b = Annotation.arrow(ArrowObject(start: CGPoint(x: 50, y: -50), end: CGPoint(x: 50, y: 50), color: .blue, width: 3))
+    let a = Annotation.arrow(ArrowObject(start: CGPoint(x: 0, y: 0), end: CGPoint(x: 100, y: 0), color: .red, stroke: Stroke(width: .w3, unit: 1)))
+    let b = Annotation.arrow(ArrowObject(start: CGPoint(x: 50, y: -50), end: CGPoint(x: 50, y: 50), color: .blue, stroke: Stroke(width: .w3, unit: 1)))
     #expect(HitTest.annotation(at: CGPoint(x: 50, y: 1), in: [a, b], tolerance: 4)?.id == b.id)
     #expect(HitTest.annotation(at: CGPoint(x: 10, y: 2), in: [a, b], tolerance: 4)?.id == a.id)
     #expect(HitTest.annotation(at: CGPoint(x: 10, y: 40), in: [a, b], tolerance: 4) == nil)
@@ -228,10 +231,10 @@ func recovered(_ truth: String, _ got: String) -> Double {
     // 001_arrow.png と同じ配置
     let arrows: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(17, 36, 58, 36), (20, 68, 98, 70), (22, 117, 148, 112), (23, 169, 707, 162), (30, 208, 358, 445)]
     for a in arrows {
-        doc.annotations.append(.arrow(ArrowObject(start: CGPoint(x: a.0, y: a.1), end: CGPoint(x: a.2, y: a.3), color: .pink, width: 3)))
+        doc.annotations.append(.arrow(ArrowObject(start: CGPoint(x: a.0, y: a.1), end: CGPoint(x: a.2, y: a.3), color: .pink, stroke: Stroke(width: .w3, unit: 1))))
     }
     for (i, wd) in StrokeWidth.allCases.enumerated() {
-        doc.annotations.append(.arrow(ArrowObject(start: CGPoint(x: 420, y: 230 + CGFloat(i) * 22), end: CGPoint(x: 740, y: 230 + CGFloat(i) * 22), color: .pink, width: wd.points)))
+        doc.annotations.append(.arrow(ArrowObject(start: CGPoint(x: 420, y: 230 + CGFloat(i) * 22), end: CGPoint(x: 740, y: 230 + CGFloat(i) * 22), color: .pink, stroke: Stroke(width: wd, unit: 1))))
     }
     for (i, c) in PaletteColor.allCases.enumerated() {
         doc.annotations.append(.text(TextObject(origin: CGPoint(x: 10 + CGFloat(i) * 92, y: 370), text: ["赤", "橙", "黄", "緑", "青", "ピンク", "白", "黒"][i], fontSize: 26, color: c)))
@@ -254,4 +257,76 @@ func recovered(_ truth: String, _ got: String) -> Double {
     #expect(three.size.height >= three.path.boundingBox.maxY)
     let mixed = TextStyle.glyphPath(text: "あいうえお\naiueo\nかきくけこ", fontSize: 20)
     #expect(mixed.path.boundingBox.height > one.path.boundingBox.height * 2.5)
+}
+
+// MARK: - MVP: 図形・トリミング・ハンドル・コピー
+
+func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    return CanvasState(image: LoadedImage(cgImage: ctx.makeImage()!))
+}
+
+@Test func cropExportsOnlyTheRegionAndKeepsObjectPositions() {
+    var doc = whiteCanvas(200, 100)
+    // 元画像の (60, 30) に赤い点（太さ7の極短ライン）
+    doc.annotations = [.line(LineObject(start: CGPoint(x: 60, y: 30), end: CGPoint(x: 60.1, y: 30), color: .red, stroke: Stroke(width: .w7, unit: 1)))]
+    doc.crop = CGRect(x: 50, y: 20, width: 80, height: 40)
+    let out = Renderer.flatten(doc)
+    #expect(out.width == 80 && out.height == 40)
+    let px = rgba(out, in: CGColorSpace(name: CGColorSpace.sRGB)!)
+    // トリミング後は (10, 10) に来る
+    #expect(pixel(px, width: 80, x: 10, y: 10) == [0xFF, 0x25, 0x00, 0xFF])
+    #expect(pixel(px, width: 80, x: 70, y: 30) == [0xFF, 0xFF, 0xFF, 0xFF])
+}
+
+@Test func outlinedShapeIsGrabbedOnlyOnItsEdge() {
+    let stroke = Stroke(width: .w3, unit: 1)
+    let outlined = Annotation.shape(ShapeObject(kind: .rectangle, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 110, y: 60), filled: false, color: .pink, stroke: stroke))
+    let filled = Annotation.shape(ShapeObject(kind: .oval, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 110, y: 60), filled: true, color: .pink, stroke: stroke))
+    #expect(HitTest.hits(outlined, CGPoint(x: 10, y: 35), 4))
+    #expect(!HitTest.hits(outlined, CGPoint(x: 60, y: 35), 4))
+    #expect(HitTest.hits(filled, CGPoint(x: 60, y: 35), 4))
+    #expect(!HitTest.hits(filled, CGPoint(x: 12, y: 12), 1)) // 楕円の外（角）
+    let line = Annotation.line(LineObject(start: CGPoint(x: 0, y: 0), end: CGPoint(x: 100, y: 100), color: .blue, stroke: stroke))
+    #expect(HitTest.hits(line, CGPoint(x: 52, y: 50), 4))
+    #expect(!HitTest.hits(line, CGPoint(x: 80, y: 20), 4))
+}
+
+@Test func handlesResizeShapesAndText() {
+    let stroke = Stroke(width: .w3, unit: 1)
+    let rect = Annotation.shape(ShapeObject(kind: .rectangle, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 110, y: 60), filled: false, color: .pink, stroke: stroke))
+    // 右下の角を動かすと、左上は固定
+    guard case .shape(let r2) = Handle.corner(2).apply(to: rect, at: CGPoint(x: 210, y: 90), shift: false, minFont: 6) else { Issue.record(); return }
+    #expect(r2.rect == CGRect(x: 10, y: 10, width: 200, height: 80))
+    // Shift で正方形
+    guard case .shape(let r3) = Handle.corner(2).apply(to: rect, at: CGPoint(x: 210, y: 90), shift: true, minFont: 6) else { Issue.record(); return }
+    #expect(r3.rect.width == r3.rect.height)
+
+    let text = Annotation.text(TextObject(origin: CGPoint(x: 0, y: 0), text: "しるし", fontSize: 20, color: .pink))
+    let b = TextStyle.bounds(of: { if case .text(let t) = text { return t } else { fatalError() } }())
+    guard case .text(let big) = Handle.textSize.apply(to: text, at: CGPoint(x: b.maxX * 2, y: b.maxY * 2), shift: false, minFont: 6) else { Issue.record(); return }
+    #expect(abs(big.fontSize - 40) < 0.5)
+    // 右のハンドルで折り返し幅を狭めると、行が増えて高さが伸びる
+    guard case .text(let narrow) = Handle.textRight.apply(to: text, at: CGPoint(x: 30, y: 0), shift: false, minFont: 6) else { Issue.record(); return }
+    #expect(narrow.wrapWidth != nil)
+    #expect(TextStyle.bounds(of: narrow).height > b.height * 1.5)
+}
+
+@Test func objectClipboardRoundTripAndFileName() throws {
+    let pb = NSPasteboard(name: NSPasteboard.Name("shirushi-test-\(UUID().uuidString)"))
+    defer { pb.releaseGlobally() }
+    let anns: [Annotation] = [
+        .shape(ShapeObject(kind: .roundedRectangle, start: .zero, end: CGPoint(x: 40, y: 20), filled: true, color: .green, stroke: Stroke(width: .w7, unit: 2))),
+        .text(TextObject(origin: CGPoint(x: 5, y: 6), text: "テスト", fontSize: 30, wrapWidth: 120, color: .yellow)),
+    ]
+    try AnnotationClipboard.write(anns, to: pb)
+    #expect(AnnotationClipboard.read(from: pb) == anns)
+    #expect(PasteboardIO.readImage(from: pb) == nil)
+
+    var c = DateComponents(); c.year = 2026; c.month = 12; c.day = 5; c.hour = 9; c.minute = 3; c.second = 7
+    let d = Calendar.current.date(from: c)!
+    #expect(ExportName.defaultFileName(for: d) == "Annotated_20261205-090307.png")
 }

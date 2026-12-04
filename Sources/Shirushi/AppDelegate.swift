@@ -5,9 +5,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
-        openWindow()
+        let first = openWindow()
         NSApp.activate()
-        SpikeLog.log("起動。accessBehavior = \(SpikeLog.accessBehavior)")
+        #if DEBUG
+        DebugSnapshot.runIfRequested(window: first)
+        #endif
     }
 
     /// 最後の1枚を閉じてもアプリは終了しない（SPEC 5.1 仮決め）
@@ -16,6 +18,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { openWindow() }
         return true
+    }
+
+    /// コピーも保存もしていないウィンドウがあれば、終了前に確認する（SPEC 5.7）
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let dirty = controllers.filter { $0.model.hasUnexportedChanges }
+        guard !dirty.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "\(dirty.count) 個のウィンドウに、コピーも保存もしていない描き込みがあります"
+        alert.informativeText = "終了すると、これらの描き込みは失われます。"
+        alert.addButton(withTitle: "終了")
+        alert.addButton(withTitle: "キャンセル")
+        alert.buttons.first?.hasDestructiveAction = true
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 
     @discardableResult
@@ -32,11 +47,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return wc
     }
 
-    /// Cmd+N（SPEC 5.7）
+    /// Cmd+N（SPEC 5.1）
     @objc func newDocument(_ sender: Any?) { openWindow() }
 
     /// ウィンドウがない時の Cmd+O
     @objc func openDocument(_ sender: Any?) { openWindow().openDocument(sender) }
+
+    /// Finder からファイルを開く・Dock にドロップする
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            let wc = controllers.first { $0.model.document == nil } ?? openWindow()
+            wc.load(fileURL: url)
+        }
+    }
 }
 
 enum MainMenu {
@@ -47,6 +70,9 @@ enum MainMenu {
         appMenu.addItem(withTitle: "Shirushi について", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Shirushi を隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = appMenu.addItem(withTitle: "ほかを隠す", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        others.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Shirushi を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         add(appMenu, title: "Shirushi", to: main)
 
@@ -55,6 +81,9 @@ enum MainMenu {
         file.addItem(withTitle: "開く…", action: #selector(AppDelegate.openDocument(_:)), keyEquivalent: "o")
         file.addItem(.separator())
         file.addItem(withTitle: "閉じる", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "保存", action: #selector(EditorWindowController.saveDocument(_:)), keyEquivalent: "s")
+        let saveAs = file.addItem(withTitle: "別名で保存…", action: #selector(EditorWindowController.saveDocumentAs(_:)), keyEquivalent: "s")
+        saveAs.keyEquivalentModifierMask = [.command, .shift]
         add(file, title: "ファイル", to: main)
 
         let edit = NSMenu(title: "編集")
@@ -71,6 +100,13 @@ enum MainMenu {
         edit.addItem(withTitle: "すべてを選択", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         add(edit, title: "編集", to: main)
 
+        let view = NSMenu(title: "表示")
+        view.addItem(withTitle: "拡大", action: #selector(EditorWindowController.zoomIn(_:)), keyEquivalent: "+")
+        view.addItem(withTitle: "縮小", action: #selector(EditorWindowController.zoomOut(_:)), keyEquivalent: "-")
+        view.addItem(withTitle: "実際のサイズ", action: #selector(EditorWindowController.zoomActualSize(_:)), keyEquivalent: "0")
+        view.addItem(withTitle: "ウインドウに合わせる", action: #selector(EditorWindowController.zoomToFit(_:)), keyEquivalent: "9")
+        add(view, title: "表示", to: main)
+
         let window = NSMenu(title: "ウインドウ")
         window.addItem(withTitle: "しまう", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         add(window, title: "ウインドウ", to: main)
@@ -84,24 +120,3 @@ enum MainMenu {
         main.addItem(item)
     }
 }
-
-/// スパイク用の記録。ウィンドウ下部と標準エラーに出す。
-enum SpikeLog {
-    static var accessBehavior: String {
-        switch NSPasteboard.general.accessBehavior {
-        case .default: "default（まだ確認が一度も出ていない）"
-        case .ask: "ask（確認が出たことがある）"
-        case .alwaysAllow: "alwaysAllow"
-        case .alwaysDeny: "alwaysDeny"
-        @unknown default: "unknown"
-        }
-    }
-
-    static func log(_ s: String) {
-        let line = "[\(Date().formatted(date: .omitted, time: .standard))] \(s)"
-        FileHandle.standardError.write((line + "\n").data(using: .utf8)!)
-        NotificationCenter.default.post(name: .spikeLog, object: line)
-    }
-}
-
-extension Notification.Name { static let spikeLog = Notification.Name("ShirushiSpikeLog") }

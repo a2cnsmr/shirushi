@@ -67,3 +67,29 @@ public enum PasteboardIO {
         pb.setData(tiff, forType: .tiff)
     }
 }
+
+/// 選択中のオブジェクトのコピー（Cmd+C）。アプリ内用の独自の型で、別ウィンドウにも貼れる（SPEC 5.7）。
+public enum AnnotationClipboard {
+    public static let type = NSPasteboard.PasteboardType("local.shirushi.annotations")
+
+    public static func write(_ anns: [Annotation], to pb: NSPasteboard) throws {
+        let data = try JSONEncoder().encode(anns)
+        pb.clearContents()
+        pb.setData(data, forType: type)
+    }
+
+    public static func read(from pb: NSPasteboard) -> [Annotation]? {
+        guard let data = pb.data(forType: type) else { return nil }
+        return try? JSONDecoder().decode([Annotation].self, from: data)
+    }
+}
+
+public enum ExportName {
+    /// 保存時のファイル名案 `Annotated_YYYYMMDD-HHmmss.png`（SPEC 5.7）
+    public static func defaultFileName(for date: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return "Annotated_\(f.string(from: date)).png"
+    }
+}

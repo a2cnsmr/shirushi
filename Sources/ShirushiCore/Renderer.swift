@@ -76,67 +76,119 @@ public enum Renderer {
         return ctx.makeImage() ?? img
     }
 
-    /// 書き出し用に全部を焼き込む。ピクセル数・カラープロファイルは元画像のまま。
+    /// 書き出し用に全部を焼き込む。カラープロファイルは元画像のまま、大きさはトリミング範囲（SPEC 5.6）。
     public static func flatten(_ doc: CanvasState) -> CGImage {
         let base = composeBase(doc)
-        guard !doc.annotations.isEmpty,
-              let ctx = makeContext(width: base.width, height: base.height, colorSpace: workingColorSpace(for: base))
-        else { return base }
-        ctx.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
-        // 以降は左上原点・下向き y（画像ピクセル座標）
-        ctx.translateBy(x: 0, y: CGFloat(base.height))
-        ctx.scaleBy(x: 1, y: -1)
-        drawAnnotations(doc.annotations, in: ctx)
-        return ctx.makeImage() ?? base
+        var out = base
+        if !doc.annotations.isEmpty,
+           let ctx = makeContext(width: base.width, height: base.height, colorSpace: workingColorSpace(for: base)) {
+            ctx.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+            // 以降は左上原点・下向き y（画像ピクセル座標）
+            ctx.translateBy(x: 0, y: CGFloat(base.height))
+            ctx.scaleBy(x: 1, y: -1)
+            drawAnnotations(doc.annotations, in: ctx)
+            out = ctx.makeImage() ?? base
+        }
+        let v = doc.visibleRect
+        if v != doc.fullRect, let cropped = out.cropping(to: v) { return cropped }
+        return out
     }
 
     /// ctx は画像ピクセル座標・左上原点・下向き y に変換済みであること。
     public static func drawAnnotations(_ anns: [Annotation], in ctx: CGContext) {
-        for a in anns {
-            switch a {
-            case .arrow(let ar): drawArrow(ar, in: ctx)
-            case .text(let t): drawText(t, in: ctx)
-            }
+        for a in anns { draw(a, in: ctx) }
+    }
+
+    public static func draw(_ a: Annotation, in ctx: CGContext) {
+        switch a {
+        case .arrow(let ar): drawArrow(ar, in: ctx)
+        case .line(let l): drawLine(l, in: ctx)
+        case .shape(let s): drawShape(s, in: ctx)
+        case .text(let t): drawText(t, in: ctx)
         }
     }
 
     public static func drawArrow(_ a: ArrowObject, in ctx: CGContext) {
         ctx.saveGState()
-        let k = ArrowGeometry.scale(for: a.width)
+        let k = ArrowGeometry.scale(for: a.stroke)
         // 下側に薄い灰色の影。影のずれは CTM ではなく基底空間（上向き y・デバイス単位）で指定される
         let scale = ctx.ctm.d.magnitude
-        ctx.setShadow(offset: CGSize(width: 0, height: -1.5 * k * scale),
-                      blur: 2.5 * k * scale,
+        ctx.setShadow(offset: CGSize(width: 0, height: -1.5 * k * scale), blur: 2.5 * k * scale,
                       color: CGColor(gray: 0, alpha: 0.35))
-        ctx.addPath(ArrowGeometry.path(start: a.start, end: a.end, width: a.width))
+        ctx.addPath(ArrowGeometry.path(start: a.start, end: a.end, stroke: a.stroke))
         ctx.setFillColor(a.color.cgColor)
         ctx.fillPath()
+        ctx.restoreGState()
+    }
+
+    /// ライン: 端は丸く、影なし（SPEC 5.9）
+    public static func drawLine(_ l: LineObject, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineWidth(l.stroke.pixels)
+        ctx.setStrokeColor(l.color.cgColor)
+        ctx.move(to: l.start)
+        ctx.addLine(to: l.end)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    /// 図形: 枠は影なし。塗りつぶしは枠線なしの単色（SPEC 5.9 仮決め）
+    public static func drawShape(_ s: ShapeObject, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.addPath(ShapeGeometry.path(s))
+        if s.filled {
+            ctx.setFillColor(s.color.cgColor)
+            ctx.fillPath()
+        } else {
+            ctx.setLineJoin(.round)
+            ctx.setLineWidth(s.stroke.pixels)
+            ctx.setStrokeColor(s.color.cgColor)
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
+    /// 入力中のテキストの縁取りだけを描く（本体は入力欄が描く）
+    public static func drawTextOutline(text: String, fontSize: CGFloat, wrapWidth: CGFloat?, color: PaletteColor,
+                                       origin: CGPoint, in ctx: CGContext) {
+        guard !text.isEmpty else { return }
+        let pad = TextStyle.padding(for: fontSize)
+        let glyphs = TextStyle.glyphPath(text: text, fontSize: fontSize, wrapWidth: wrapWidth).path
+        ctx.saveGState()
+        ctx.translateBy(x: origin.x + pad, y: origin.y + pad)
+        outlinePass(glyphs, fontSize: fontSize, color: color, in: ctx)
+        ctx.restoreGState()
+    }
+
+    static func outlinePass(_ glyphs: CGPath, fontSize: CGFloat, color: PaletteColor, in ctx: CGContext) {
+        let scale = ctx.ctm.d.magnitude
+        ctx.saveGState()
+        ctx.setLineJoin(.round)
+        ctx.setLineCap(.round)
+        ctx.setShadow(offset: CGSize(width: 0, height: -0.04 * fontSize * scale),
+                      blur: 0.06 * fontSize * scale, color: CGColor(gray: 0, alpha: 0.35))
+        ctx.addPath(glyphs)
+        ctx.setLineWidth(fontSize * (TextStyle.emboldenRatio + TextStyle.outlineRatio * 2))
+        ctx.setStrokeColor(color.outlineColor)
+        ctx.setFillColor(color.outlineColor)
+        ctx.drawPath(using: .fillStroke)
         ctx.restoreGState()
     }
 
     public static func drawText(_ t: TextObject, in ctx: CGContext) {
         guard !t.text.isEmpty else { return }
         let pad = TextStyle.padding(for: t.fontSize)
-        let glyphs = TextStyle.glyphPath(text: t.text, fontSize: t.fontSize).path
-        let scale = ctx.ctm.d.magnitude
-        let body = t.fontSize * TextStyle.emboldenRatio
+        let glyphs = TextStyle.glyphPath(text: t.text, fontSize: t.fontSize, wrapWidth: t.wrapWidth).path
         ctx.saveGState()
         ctx.translateBy(x: t.origin.x + pad, y: t.origin.y + pad)
+        // 1回目: 縁取り＋影（丸い角で太く塗る）
+        outlinePass(glyphs, fontSize: t.fontSize, color: t.color, in: ctx)
+        // 2回目: 本体（同じ色の細い輪郭で少し太らせる）
         ctx.setLineJoin(.round)
         ctx.setLineCap(.round)
-        // 1回目: 縁取り＋影（丸い角で太く塗る）
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -0.04 * t.fontSize * scale),
-                      blur: 0.06 * t.fontSize * scale, color: CGColor(gray: 0, alpha: 0.35))
         ctx.addPath(glyphs)
-        ctx.setLineWidth(body + TextStyle.outlineRatio * t.fontSize * 2)
-        ctx.setStrokeColor(t.color.outlineColor)
-        ctx.setFillColor(t.color.outlineColor)
-        ctx.drawPath(using: .fillStroke)
-        ctx.restoreGState()
-        // 2回目: 本体（同じ色の細い輪郭で少し太らせる）
-        ctx.addPath(glyphs)
-        ctx.setLineWidth(body)
+        ctx.setLineWidth(t.fontSize * TextStyle.emboldenRatio)
         ctx.setStrokeColor(t.color.cgColor)
         ctx.setFillColor(t.color.cgColor)
         ctx.drawPath(using: .fillStroke)

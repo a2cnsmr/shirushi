@@ -1,18 +1,45 @@
 import AppKit
 import ShirushiCore
 
-/// キャンバス。座標変換は「画像ピクセル（左上原点）⇔ ビュー座標（flipped）」の拡大率 scale だけ。
+/// キャンバスを包むスクロールビュー。大きさが変わるたびにキャンバスの大きさを合わせる。
+final class CanvasScrollView: NSScrollView {
+    let canvas: CanvasView
+
+    init(model: EditorModel) {
+        canvas = CanvasView(model: model)
+        super.init(frame: .zero)
+        hasVerticalScroller = true
+        hasHorizontalScroller = true
+        autohidesScrollers = true
+        drawsBackground = true
+        backgroundColor = .underPageBackgroundColor
+        documentView = canvas
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func tile() {
+        super.tile()
+        canvas.updateFrameSize()
+    }
+}
+
+/// キャンバス。表示は「画像ピクセル（左上原点）⇔ ビュー座標（flipped）」の拡大率 scale だけで変換する。
 final class CanvasView: NSView, NSTextViewDelegate {
     unowned let model: EditorModel
 
     /// テキストの初期サイズ（表示上の pt。SPEC 5.3: 置いた時の見た目のサイズ）
     static let defaultTextPoints: CGFloat = 22
+    static let margin: CGFloat = 24
+    /// ハンドルをつかめる距離（pt）
+    static let handleReach: CGFloat = 7
 
     private enum Drag {
-        case newArrow(before: CanvasState, id: UUID)
-        case endpoint(before: CanvasState, id: UUID, isStart: Bool)
+        case create(before: CanvasState, id: UUID, anchor: CGPoint)
+        case handle(before: CanvasState, id: UUID, handle: Handle)
         case move(before: CanvasState, id: UUID, last: CGPoint, moved: Bool)
         case mosaic(origin: CGPoint, current: CGPoint)
+        case crop(origin: CGPoint, current: CGPoint)
     }
     private var drag: Drag?
 
@@ -30,33 +57,70 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    // MARK: - 座標
+    // MARK: - 座標と大きさ
 
     private var doc: CanvasState? { model.document }
 
-    /// 画面に収める。等倍（1pt = 画像の1pt）より大きくはしない（仮決め）
-    var scale: CGFloat {
-        guard let d = doc else { return 1 }
-        let s = d.pixelSize
-        let fit = min((bounds.width - 40) / s.width, (bounds.height - 40) / s.height)
-        return max(0.05, min(fit, 1 / d.image.pixelsPerPoint))
+    /// 表示する範囲（画像ピクセル）。トリミング中は全体を見せる
+    var region: CGRect {
+        guard let d = doc else { return .zero }
+        return model.tool == .crop ? d.fullRect : d.visibleRect
     }
 
+    private var viewportSize: CGSize { enclosingScrollView?.contentSize ?? bounds.size }
+
+    /// ウィンドウに合わせた倍率。等倍（画像の1pt = 画面の1pt）より大きくはしない
+    var fitScale: CGFloat {
+        guard let d = doc else { return 1 }
+        let r = region, v = viewportSize
+        let fit = min((v.width - Self.margin * 2) / r.width, (v.height - Self.margin * 2) / r.height)
+        return max(0.02, min(fit, 1 / d.image.pixelsPerPoint))
+    }
+
+    var scale: CGFloat { model.zoom ?? fitScale }
+
     var imageRect: CGRect {
-        guard let d = doc else { return .zero }
-        let w = d.pixelSize.width * scale, h = d.pixelSize.height * scale
-        return CGRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - h) / 2).rounded(), width: w, height: h)
+        let r = region, s = scale
+        let w = r.width * s, h = r.height * s
+        return CGRect(x: max(Self.margin, ((bounds.width - w) / 2).rounded()),
+                      y: max(Self.margin, ((bounds.height - h) / 2).rounded()), width: w, height: h)
+    }
+
+    private var lastScale: CGFloat?
+
+    func updateFrameSize() {
+        let v = viewportSize
+        let r = region, s = scale
+        // 倍率が変わったら、入力欄の位置と文字の大きさが合わなくなるので入力を確定する
+        if textView != nil, let last = lastScale, last != s { endTextEditing() }
+        lastScale = s
+        let size = CGSize(width: max(v.width, r.width * s + Self.margin * 2),
+                          height: max(v.height, r.height * s + Self.margin * 2))
+        if frame.size != size { setFrameSize(size) }
+        model.displayScale = s
+        needsDisplay = true
+        window?.invalidateCursorRects(for: self)
     }
 
     func toImage(_ p: CGPoint) -> CGPoint {
-        let r = imageRect
-        return CGPoint(x: (p.x - r.minX) / scale, y: (p.y - r.minY) / scale)
+        let ir = imageRect, r = region
+        return CGPoint(x: r.minX + (p.x - ir.minX) / scale, y: r.minY + (p.y - ir.minY) / scale)
     }
 
     func toView(_ p: CGPoint) -> CGPoint {
-        let r = imageRect
-        return CGPoint(x: r.minX + p.x * scale, y: r.minY + p.y * scale)
+        let ir = imageRect, r = region
+        return CGPoint(x: ir.minX + (p.x - r.minX) * scale, y: ir.minY + (p.y - r.minY) * scale)
+    }
+
+    func toView(_ rect: CGRect) -> CGRect {
+        let o = toView(rect.origin)
+        return CGRect(x: o.x, y: o.y, width: rect.width * scale, height: rect.height * scale)
+    }
+
+    override func resetCursorRects() {
+        if doc != nil { addCursorRect(imageRect, cursor: .crosshair) }
     }
 
     // MARK: - 描画
@@ -65,59 +129,79 @@ final class CanvasView: NSView, NSTextViewDelegate {
         NSColor.underPageBackgroundColor.setFill()
         bounds.fill()
         guard let d = doc, let base = model.base, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = imageRect
+        let ir = imageRect, r = region, s = scale
 
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 6, color: NSColor.black.withAlphaComponent(0.3).cgColor)
-        NSColor.white.setFill(); r.fill()
+        NSColor.white.setFill(); ir.fill()
         ctx.restoreGState()
 
-        // 画像（flipped ビューなので上下を戻して描く）
+        // 以降は画像ピクセル座標（左上原点・下向き y）
         ctx.saveGState()
-        ctx.interpolationQuality = .high
-        ctx.translateBy(x: r.minX, y: r.maxY)
+        ctx.clip(to: ir)
+        ctx.translateBy(x: ir.minX - r.minX * s, y: ir.minY - r.minY * s)
+        ctx.scaleBy(x: s, y: s)
+        ctx.saveGState()
+        ctx.interpolationQuality = s < 1 ? .high : .none
+        ctx.translateBy(x: 0, y: d.pixelSize.height)
         ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(base, in: CGRect(origin: .zero, size: r.size))
+        ctx.draw(base, in: d.fullRect)
         ctx.restoreGState()
-
-        // 描き込み（画像ピクセル座標で描く）
-        ctx.saveGState()
-        ctx.clip(to: r)
-        ctx.translateBy(x: r.minX, y: r.minY)
-        ctx.scaleBy(x: scale, y: scale)
-        let visible = d.annotations.filter { $0.id != editing?.id }
-        Renderer.drawAnnotations(visible, in: ctx)
-        ctx.restoreGState()
-
-        // モザイク範囲のプレビュー
-        if case .mosaic(let o, let c) = drag {
-            let a = toView(o), b = toView(c)
-            let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
-            let path = NSBezierPath(rect: rect)
-            path.setLineDash([5, 4], count: 2, phase: 0)
-            NSColor.systemBlue.setStroke(); path.lineWidth = 1.5; path.stroke()
+        Renderer.drawAnnotations(d.annotations.filter { $0.id != editing?.id }, in: ctx)
+        // 入力中のテキストは、縁取りだけ先に描く（本体は入力欄が上に描く）
+        if let tv = textView, let e = editing, case .text(let t)? = d.annotation(id: e.id) {
+            Renderer.drawTextOutline(text: tv.string, fontSize: t.fontSize, wrapWidth: t.wrapWidth, color: t.color,
+                                     origin: t.origin, in: ctx)
         }
+        ctx.restoreGState()
 
+        if case .mosaic(let o, let c) = drag { dashed(toView(rectBetween(o, c))) }
+        if model.tool == .crop { drawCropOverlay(d) }
         drawSelection(d)
     }
 
-    private func drawSelection(_ d: CanvasState) {
-        guard let id = model.selectedID, id != editing?.id, let a = d.annotation(id: id) else { return }
-        let accent = NSColor(srgbRed: 0x1E / 255, green: 0xA6 / 255, blue: 0xE0 / 255, alpha: 1)
-        accent.set()
-        switch a {
-        case .arrow(let ar):
-            for p in [ar.start, ar.end] { handle(at: toView(p)) }
-        case .text(let t):
-            let b = TextStyle.bounds(of: t)
-            let r = CGRect(origin: toView(b.origin), size: CGSize(width: b.width * scale, height: b.height * scale))
-            let path = NSBezierPath(rect: r); path.lineWidth = 1.5; path.stroke()
-            handle(at: CGPoint(x: r.maxX, y: r.maxY))
-        }
+    private func rectBetween(_ a: CGPoint, _ b: CGPoint) -> CGRect {
+        CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
-    private func handle(at p: CGPoint) {
-        NSBezierPath(ovalIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)).fill()
+    private func dashed(_ rect: CGRect) {
+        let path = NSBezierPath(rect: rect)
+        path.lineWidth = 1.5
+        NSColor.white.setStroke(); path.stroke()
+        path.setLineDash([5, 4], count: 2, phase: 0)
+        NSColor.systemBlue.setStroke(); path.stroke()
+    }
+
+    /// トリミング: 残す範囲の外側を暗くする
+    private func drawCropOverlay(_ d: CanvasState) {
+        var keep = d.crop ?? d.fullRect
+        if let p = model.pendingCrop { keep = p }
+        if case .crop(let o, let c) = drag { keep = rectBetween(o, c) }
+        let k = toView(keep)
+        let outside = NSBezierPath(rect: imageRect)
+        outside.append(NSBezierPath(rect: k))
+        outside.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.45).setFill()
+        outside.fill()
+        dashed(k)
+    }
+
+    private var accent: NSColor { NSColor(srgbRed: 0x1E / 255, green: 0xA6 / 255, blue: 0xE0 / 255, alpha: 1) }
+
+    private func drawSelection(_ d: CanvasState) {
+        guard model.tool != .crop, let a = model.selected, a.id != editing?.id else { return }
+        accent.set()
+        if case .text(let t) = a {
+            let path = NSBezierPath(rect: toView(TextStyle.bounds(of: t)))
+            path.lineWidth = 1.5
+            path.stroke()
+        }
+        for (_, p) in Handle.handles(for: a) {
+            let v = toView(p)
+            let dot = NSBezierPath(ovalIn: CGRect(x: v.x - 5, y: v.y - 5, width: 10, height: 10))
+            accent.setFill(); dot.fill()
+            NSColor.white.setStroke(); dot.lineWidth = 1.5; dot.stroke()
+        }
     }
 
     // MARK: - マウス
@@ -129,58 +213,91 @@ final class CanvasView: NSView, NSTextViewDelegate {
         guard let d = doc else { return }
         let vp = convert(event.locationInWindow, from: nil)
         let p = toImage(vp)
-        let tol = 6 / scale
         let forceNew = event.modifierFlags.contains(.command)
 
-        if model.tool == .mosaic {
-            drag = .mosaic(origin: p, current: p)
-            return
-        }
-        // 選択中の矢印の端をつかむ
-        if let id = model.selectedID, case .arrow(let ar)? = d.annotation(id: id), !forceNew {
-            if hypot(p.x - ar.start.x, p.y - ar.start.y) <= 8 / scale { drag = .endpoint(before: d, id: id, isStart: true); return }
-            if hypot(p.x - ar.end.x, p.y - ar.end.y) <= 8 / scale { drag = .endpoint(before: d, id: id, isStart: false); return }
-        }
-        if !forceNew, let hit = HitTest.annotation(at: p, in: d.annotations, tolerance: tol) {
-            model.selectedID = hit.id
-            if event.clickCount == 2, case .text(let t) = hit { beginTextEditing(existing: t); return }
-            drag = .move(before: d, id: hit.id, last: p, moved: false)
-            needsDisplay = true
-            return
-        }
-        model.selectedID = nil
         switch model.tool {
-        case .arrow:
-            let ar = ArrowObject(start: p, end: p, color: model.color, width: model.width.points / scale)
-            var nd = d; nd.annotations.append(.arrow(ar))
-            model.setLive(nd)
-            drag = .newArrow(before: d, id: ar.id)
-        case .text:
-            let t = TextObject(origin: p, text: "", fontSize: Self.defaultTextPoints / scale, color: model.color)
-            beginTextEditing(new: t)
+        case .crop:
+            let c = clamp(p, to: d.fullRect)
+            drag = .crop(origin: c, current: c)
+            return
         case .mosaic:
+            let c = clamp(p, to: d.visibleRect)
+            drag = .mosaic(origin: c, current: c)
+            return
+        default:
             break
         }
+
+        if !forceNew {
+            // 選択中のオブジェクトのハンドル
+            if let a = model.selected {
+                for (h, hp) in Handle.handles(for: a) where hypot(toView(hp).x - vp.x, toView(hp).y - vp.y) <= Self.handleReach {
+                    drag = .handle(before: d, id: a.id, handle: h)
+                    return
+                }
+            }
+            // オブジェクトの上でドラッグすると移動（SPEC 5.3）
+            if let hit = HitTest.annotation(at: p, in: d.annotations, tolerance: 5 / scale) {
+                model.selectedID = hit.id
+                model.syncToolSettings(with: hit)
+                if event.clickCount == 2, case .text(let t) = hit { beginTextEditing(existing: t); return }
+                drag = .move(before: d, id: hit.id, last: p, moved: false)
+                needsDisplay = true
+                return
+            }
+        }
+
+        model.selectedID = nil
+        let stroke = Stroke(width: model.width, unit: 1 / scale)
+        let new: Annotation
+        switch model.tool {
+        case .arrow: new = .arrow(ArrowObject(start: p, end: p, color: model.color, stroke: stroke))
+        case .line: new = .line(LineObject(start: p, end: p, color: model.color, stroke: stroke))
+        case .shape: new = .shape(ShapeObject(kind: model.shapeKind, start: p, end: p, filled: model.shapeFilled, color: model.color, stroke: stroke))
+        case .text:
+            beginTextEditing(new: TextObject(origin: p, text: "", fontSize: Self.defaultTextPoints / scale, color: model.color))
+            return
+        case .mosaic, .crop: return
+        }
+        var nd = d
+        nd.annotations.append(new)
+        model.setLive(nd)
+        drag = .create(before: d, id: new.id, anchor: p)
         needsDisplay = true
+    }
+
+    private func clamp(_ p: CGPoint, to r: CGRect) -> CGPoint {
+        CGPoint(x: min(max(p.x, r.minX), r.maxX), y: min(max(p.y, r.minY), r.maxY))
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard var d = doc, let dr = drag else { return }
-        var p = toImage(convert(event.locationInWindow, from: nil))
+        autoscroll(with: event)
+        let p = toImage(convert(event.locationInWindow, from: nil))
+        let shift = event.modifierFlags.contains(.shift)
         switch dr {
-        case .newArrow(_, let id), .endpoint(_, let id, _):
-            guard case .arrow(var ar)? = d.annotation(id: id) else { return }
-            var isStart = false
-            if case .endpoint(_, _, let s) = dr { isStart = s }
-            if event.modifierFlags.contains(.shift) { p = snap45(p, from: isStart ? ar.end : ar.start) }
-            if isStart { ar.start = p } else { ar.end = p }
-            d.replace(.arrow(ar)); model.setLive(d)
+        case .create(_, let id, let anchor):
+            guard let a = d.annotation(id: id) else { return }
+            switch a {
+            case .arrow(var ar): ar.end = shift ? Geometry.snap45(p, from: anchor) : p; d.replace(.arrow(ar))
+            case .line(var l): l.end = shift ? Geometry.snap45(p, from: anchor) : p; d.replace(.line(l))
+            case .shape(var s): s.end = shift ? Geometry.snapSquare(p, from: anchor) : p; d.replace(.shape(s))
+            case .text: return
+            }
+            model.setLive(d)
+        case .handle(_, let id, let h):
+            guard let a = d.annotation(id: id) else { return }
+            d.replace(h.apply(to: a, at: p, shift: shift, minFont: 8 / scale))
+            model.setLive(d)
         case .move(let before, let id, let last, _):
             guard let a = d.annotation(id: id) else { return }
-            d.replace(a.offsetBy(dx: p.x - last.x, dy: p.y - last.y)); model.setLive(d)
+            d.replace(a.offsetBy(dx: p.x - last.x, dy: p.y - last.y))
+            model.setLive(d)
             drag = .move(before: before, id: id, last: p, moved: true)
         case .mosaic(let o, _):
-            drag = .mosaic(origin: o, current: p)
+            drag = .mosaic(origin: o, current: clamp(p, to: d.visibleRect))
+        case .crop(let o, _):
+            drag = .crop(origin: o, current: clamp(p, to: d.fullRect))
         }
         needsDisplay = true
     }
@@ -189,53 +306,90 @@ final class CanvasView: NSView, NSTextViewDelegate {
         guard let d = doc, let dr = drag else { return }
         drag = nil
         switch dr {
-        case .newArrow(let before, let id):
-            if case .arrow(let ar)? = d.annotation(id: id), hypot(ar.end.x - ar.start.x, ar.end.y - ar.start.y) * scale >= 6 {
+        case .create(let before, let id, _):
+            if let a = d.annotation(id: id), isBigEnough(a) {
                 model.selectedID = id
-                model.commit(d, from: before, actionName: "矢印")
+                model.commit(d, from: before, actionName: actionName(for: a))
             } else {
-                model.setLive(before)
+                model.setLive(before) // クリックだけ・小さすぎるものは置かない
             }
-        case .endpoint(let before, _, _):
-            model.commit(d, from: before, actionName: "矢印の変更")
+        case .handle(let before, _, _):
+            if d.annotations != before.annotations { model.commit(d, from: before, actionName: "変更") }
         case .move(let before, _, _, let moved):
             if moved { model.commit(d, from: before, actionName: "移動") }
         case .mosaic(let o, let c):
-            let rect = CGRect(x: min(o.x, c.x), y: min(o.y, c.y), width: abs(o.x - c.x), height: abs(o.y - c.y))
-                .intersection(CGRect(origin: .zero, size: d.pixelSize))
-            if !rect.isNull, rect.width * scale >= 4, rect.height * scale >= 4 {
-                var nd = d; nd.mosaics.append(rect)
+            let rect = rectBetween(o, c)
+            if rect.width * scale >= 4, rect.height * scale >= 4 {
+                var nd = d
+                nd.mosaics.append(rect)
                 model.commit(nd, from: d, actionName: "モザイク")
             }
+        case .crop(let o, let c):
+            let rect = rectBetween(o, c)
+            if rect.width * scale >= 8, rect.height * scale >= 8 { model.pendingCrop = rect }
         }
         needsDisplay = true
     }
 
-    private func snap45(_ p: CGPoint, from o: CGPoint) -> CGPoint {
-        let dx = p.x - o.x, dy = p.y - o.y
-        let len = hypot(dx, dy)
-        let ang = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
-        return CGPoint(x: o.x + cos(ang) * len, y: o.y + sin(ang) * len)
+    private func isBigEnough(_ a: Annotation) -> Bool {
+        let minLen = 6 / scale
+        switch a {
+        case .arrow(let ar): return hypot(ar.end.x - ar.start.x, ar.end.y - ar.start.y) >= minLen
+        case .line(let l): return hypot(l.end.x - l.start.x, l.end.y - l.start.y) >= minLen
+        case .shape(let s): return max(s.rect.width, s.rect.height) >= minLen
+        case .text: return true
+        }
+    }
+
+    private func actionName(for a: Annotation) -> String {
+        switch a {
+        case .arrow: "矢印"
+        case .line: "ライン"
+        case .shape(let s): s.kind.displayName
+        case .text: "テキスト"
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard doc != nil else { return }
+        model.zoom = min(max(scale * (1 + event.magnification), 0.05), 8)
     }
 
     // MARK: - キー
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 51, 117: deleteSelection()           // Delete / 前方削除
-        case 53: model.selectedID = nil; needsDisplay = true // Esc
-        default: super.keyDown(with: event)
+        case 51, 117: // Delete / 前方削除
+            if !model.deleteSelected() { NSSound.beep() }
+        case 53: // Esc
+            if model.tool == .crop { model.cancelPendingCrop() } else { model.selectedID = nil }
+        case 36, 76: // Enter
+            if model.tool == .crop { model.applyPendingCrop() } else { super.keyDown(with: event) }
+        default:
+            super.keyDown(with: event)
         }
+        needsDisplay = true
     }
 
-    @objc func delete(_ sender: Any?) { deleteSelection() }
+    @objc func delete(_ sender: Any?) { _ = model.deleteSelected() }
 
-    private func deleteSelection() {
-        guard let d = doc, let id = model.selectedID else { NSSound.beep(); return }
-        var nd = d; nd.remove(id: id)
-        model.selectedID = nil
-        model.commit(nd, from: d, actionName: "削除")
-        needsDisplay = true
+    /// Cmd+C: 選択中のオブジェクトをコピー。未選択なら何もしない（SPEC 5.7）
+    @objc func copy(_ sender: Any?) {
+        guard let a = model.selected else { return }
+        try? AnnotationClipboard.write([a], to: .general)
+    }
+
+    @objc func cut(_ sender: Any?) {
+        guard let a = model.selected else { return }
+        try? AnnotationClipboard.write([a], to: .general)
+        _ = model.deleteSelected()
+    }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)): model.selected != nil
+        default: true
+        }
     }
 
     // MARK: - テキスト入力（SPEC 5.4）
@@ -243,7 +397,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private func beginTextEditing(new t: TextObject) {
         guard let d = doc else { return }
         editing = (t.id, true, d)
-        var nd = d; nd.annotations.append(.text(t))
+        var nd = d
+        nd.annotations.append(.text(t))
         model.setLive(nd)
         showTextView(for: t)
     }
@@ -258,25 +413,35 @@ final class CanvasView: NSView, NSTextViewDelegate {
         let tv = CanvasTextView(frame: .zero)
         tv.delegate = self
         tv.onEnd = { [weak self] in self?.endTextEditing() }
-        tv.onResizeNeeded = { [weak tv] in tv?.resizeToContent() }
+        tv.onResizeNeeded = { [weak self, weak tv] in
+            tv?.resizeToContent()
+            self?.needsDisplay = true
+        }
         tv.isRichText = false
         tv.drawsBackground = false
         tv.allowsUndo = true
-        tv.isHorizontallyResizable = true
         tv.isVerticallyResizable = true
-        tv.textContainer?.widthTracksTextView = false
-        tv.textContainer?.containerSize = CGSize(width: 1e6, height: 1e6)
-        tv.minSize = CGSize(width: 20, height: t.fontSize * scale * 1.3)
-        tv.maxSize = CGSize(width: 1e6, height: 1e6)
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainerInset = .zero
-        tv.font = TextStyle.font(size: t.fontSize * scale)
+        let fontPt = t.fontSize * scale
+        if let w = t.wrapWidth {
+            tv.isHorizontallyResizable = false
+            tv.textContainer?.widthTracksTextView = true
+            tv.fixedWidth = max(w, t.fontSize) * scale
+        } else {
+            tv.isHorizontallyResizable = true
+            tv.textContainer?.widthTracksTextView = false
+            tv.textContainer?.containerSize = CGSize(width: 1e6, height: 1e6)
+        }
+        tv.minSize = CGSize(width: max(20, fontPt), height: fontPt * 1.3)
+        tv.maxSize = CGSize(width: 1e6, height: 1e6)
+        tv.font = TextStyle.font(size: fontPt)
         tv.textColor = NSColor(cgColor: t.color.cgColor)
         tv.insertionPointColor = NSColor(cgColor: t.color.cgColor) ?? .systemPink
         tv.string = t.text
         let pad = TextStyle.padding(for: t.fontSize) * scale
         let o = toView(t.origin)
-        tv.frame = CGRect(x: o.x + pad, y: o.y + pad, width: 20, height: t.fontSize * scale * 1.3)
+        tv.frame = CGRect(x: o.x + pad, y: o.y + pad, width: tv.minSize.width, height: tv.minSize.height)
         addSubview(tv)
         tv.resizeToContent()
         textView = tv
@@ -285,7 +450,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         needsDisplay = true
     }
 
-    func textDidChange(_ notification: Notification) { textView?.resizeToContent() }
+    func textDidChange(_ notification: Notification) {
+        textView?.resizeToContent()
+        needsDisplay = true
+    }
 
     /// テキスト入力中の Undo は、入力欄だけのもの（文書の Undo と混ぜない）
     func undoManager(for view: NSTextView) -> UndoManager? { textUndo }
@@ -307,19 +475,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         } else if case .text(var t)? = d.annotation(id: e.id) {
             t.text = text
             nd.replace(.text(t))
-            if nd.annotations != e.before.annotations {
-                model.commit(nd, from: e.before, actionName: "テキスト")
-            }
+            if nd.annotations != e.before.annotations { model.commit(nd, from: e.before, actionName: "テキスト") }
             model.selectedID = e.id
         }
         needsDisplay = true
-    }
-
-    // MARK: - コピー（選択中のオブジェクト。スパイクでは未実装）
-
-    @objc func copy(_ sender: Any?) {
-        SpikeLog.log("Cmd+C（オブジェクトのコピー）はスパイクでは未実装")
-        NSSound.beep()
     }
 }
 
@@ -327,10 +486,13 @@ final class CanvasView: NSView, NSTextViewDelegate {
 final class CanvasTextView: NSTextView {
     var onEnd: (() -> Void)?
     var onResizeNeeded: (() -> Void)?
+    /// 折り返し幅（pt）。nil なら文字に合わせて横に伸びる
+    var fixedWidth: CGFloat?
 
     /// 入力欄を文字の量に合わせる。TextKit 2 の NSTextView では sizeToFit が大きさを変えないため、
     /// レイアウト済みの範囲を測って自分で設定する（途中で改行した後の行が見えなくなっていた）
     func resizeToContent() {
+        if let w = fixedWidth, frame.width != w { setFrameSize(NSSize(width: w, height: frame.height)) }
         var used = CGSize.zero
         if let tlm = textLayoutManager {
             tlm.ensureLayout(for: tlm.documentRange)
@@ -340,11 +502,11 @@ final class CanvasTextView: NSTextView {
             used = lm.usedRect(for: tc).union(lm.extraLineFragmentRect).size
         }
         // カーソルの分だけ幅に余裕を持たせる
-        setFrameSize(NSSize(width: ceil(max(used.width + 4, minSize.width)),
-                            height: ceil(max(used.height, minSize.height))))
+        let width = fixedWidth ?? ceil(max(used.width + 4, minSize.width))
+        setFrameSize(NSSize(width: width, height: ceil(max(used.height, minSize.height))))
     }
 
-    // 変換中（未確定）の文字の変化では textDidChange が呼ばれないため、ここでも幅を広げる
+    // 変換中（未確定）の文字の変化では textDidChange が呼ばれないため、ここでも大きさを合わせる
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         onResizeNeeded?()
