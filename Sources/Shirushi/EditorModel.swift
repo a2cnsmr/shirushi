@@ -133,20 +133,14 @@ final class EditorModel: ObservableObject {
         updateSelected(actionName: "太さの変更") { $0.withWidth(w) }
     }
 
-    func setShape(_ kind: ShapeKind) {
+    /// 図形の形と塗りつぶしを選ぶ。選択中の図形にも反映する
+    func setShapeStyle(kind: ShapeKind, filled: Bool) {
         shapeKind = kind
+        shapeFilled = filled
         tool = .shape
         updateSelected(actionName: "図形の変更") {
             guard case .shape(var s) = $0 else { return $0 }
             s.kind = kind
-            return .shape(s)
-        }
-    }
-
-    func setShapeFilled(_ filled: Bool) {
-        shapeFilled = filled
-        updateSelected(actionName: "塗りつぶしの変更") {
-            guard case .shape(var s) = $0 else { return $0 }
             s.filled = filled
             return .shape(s)
         }

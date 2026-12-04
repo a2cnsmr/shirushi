@@ -78,6 +78,7 @@ struct ToolbarView: View {
     @ObservedObject var model: EditorModel
     @State private var showColors = false
     @State private var showWidths = false
+    @State private var showShapes = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -122,7 +123,7 @@ struct ToolbarView: View {
     }
 
     private func toolIcon(_ t: Tool) -> some View {
-        Image(systemName: t.symbol(shape: model.shapeKind))
+        Image(systemName: t.symbol(shape: model.shapeKind) + (t == .shape && model.shapeFilled ? ".fill" : ""))
             .font(.system(size: 17, weight: .semibold))
             .frame(width: 38, height: 36)
             .foregroundStyle(model.tool == t ? Color.white : Color.secondary)
@@ -130,26 +131,42 @@ struct ToolbarView: View {
             .contentShape(Rectangle())
     }
 
-    /// 図形は1つのツールの中で形を選ぶ（SPEC 5.4）
+    /// 図形は1つのツールの中で形を選ぶ（SPEC 5.4）。色・太さと同じく吹き出しで選ぶ
     private var shapeButton: some View {
-        Menu {
-            ForEach(ShapeKind.allCases, id: \.self) { k in
-                Button { model.setShape(k) } label: {
-                    Label(k.displayName, systemImage: Tool.shape.symbol(shape: k))
+        Button {
+            model.tool = .shape
+            showShapes.toggle()
+        } label: { toolIcon(.shape) }
+            .buttonStyle(.plain)
+            .help("図形")
+            .popover(isPresented: $showShapes, arrowEdge: .trailing) { shapeGrid }
+    }
+
+    /// 上の段が枠のみ、下の段が塗りつぶし
+    private var shapeGrid: some View {
+        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            ForEach([false, true], id: \.self) { filled in
+                GridRow {
+                    ForEach(ShapeKind.allCases, id: \.self) { k in
+                        let isCurrent = model.shapeKind == k && model.shapeFilled == filled
+                        Button {
+                            model.setShapeStyle(kind: k, filled: filled)
+                            showShapes = false
+                        } label: {
+                            ShapeSample(kind: k, filled: filled, color: Color(cgColor: model.color.cgColor))
+                                .frame(width: 34, height: 26)
+                                .padding(6)
+                                .background(RoundedRectangle(cornerRadius: 6)
+                                    .fill(isCurrent ? Color.accentColor.opacity(0.2) : Color.clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(k.displayName + (filled ? "（塗りつぶし）" : ""))
+                    }
                 }
             }
-            Divider()
-            Toggle("塗りつぶし", isOn: Binding(get: { model.shapeFilled }, set: { model.setShapeFilled($0) }))
-        } label: {
-            toolIcon(.shape)
-        } primaryAction: {
-            model.tool = .shape
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.visible)
-        .frame(width: 44, height: 36)
-        .help("図形（長押しで形と塗りつぶしを選ぶ）")
+        .padding(10)
     }
 
     private var colorGrid: some View {
@@ -225,5 +242,29 @@ struct CanvasRepresentable: NSViewRepresentable {
 
     func updateNSView(_ v: CanvasScrollView, context: Context) {
         v.canvas.updateFrameSize()
+    }
+}
+
+/// 図形の吹き出しの見本
+struct ShapeSample: View {
+    let kind: ShapeKind
+    let filled: Bool
+    let color: Color
+
+    var body: some View {
+        switch kind {
+        case .rectangle: styled(Rectangle())
+        case .roundedRectangle: styled(RoundedRectangle(cornerRadius: 7))
+        case .oval: styled(Ellipse())
+        }
+    }
+
+    @ViewBuilder
+    private func styled<S: InsettableShape>(_ shape: S) -> some View {
+        if filled {
+            shape.fill(color)
+        } else {
+            shape.inset(by: 1).stroke(color, lineWidth: 2.5)
+        }
     }
 }
