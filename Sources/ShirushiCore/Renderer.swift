@@ -1,0 +1,145 @@
+import AppKit
+import CoreGraphics
+
+public enum Mosaic {
+    /// 1マスの最小サイズ（画像ピクセル）。SPEC 5.9 の仮決め。スパイクの OCR 検証で見直す。
+    public static let minimumBlock: CGFloat = 12
+
+    /// 範囲の大きさから1マスを決める。Skitch の実測（11px / 16px）を参考に、短辺の約1/3、下限あり。
+    public static func blockSize(for rect: CGRect, pixelsPerPoint: CGFloat) -> Int {
+        let byRegion = min(rect.width, rect.height) / 3
+        let floor = minimumBlock * max(pixelsPerPoint, 1)
+        return Int(max(floor, min(byRegion, floor * 2)).rounded())
+    }
+
+    /// RGBA8 のバッファ（行0が画像の上端）に、ブロック平均でピクセル化をかける。
+    static func pixelate(buffer: UnsafeMutablePointer<UInt8>, width: Int, height: Int, bytesPerRow: Int,
+                         rect: CGRect, block: Int) {
+        let r = rect.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard !r.isNull, r.width > 0, r.height > 0, block > 0 else { return }
+        let x0 = Int(r.minX), y0 = Int(r.minY), x1 = Int(r.maxX), y1 = Int(r.maxY)
+        var by = y0
+        while by < y1 {
+            let bh = min(block, y1 - by)
+            var bx = x0
+            while bx < x1 {
+                let bw = min(block, x1 - bx)
+                var sum = (0, 0, 0, 0)
+                for y in by..<(by + bh) {
+                    let row = buffer + y * bytesPerRow
+                    for x in bx..<(bx + bw) {
+                        let p = row + x * 4
+                        sum.0 += Int(p[0]); sum.1 += Int(p[1]); sum.2 += Int(p[2]); sum.3 += Int(p[3])
+                    }
+                }
+                let n = bw * bh
+                let avg = (UInt8(sum.0 / n), UInt8(sum.1 / n), UInt8(sum.2 / n), UInt8(sum.3 / n))
+                for y in by..<(by + bh) {
+                    let row = buffer + y * bytesPerRow
+                    for x in bx..<(bx + bw) {
+                        let p = row + x * 4
+                        p[0] = avg.0; p[1] = avg.1; p[2] = avg.2; p[3] = avg.3
+                    }
+                }
+                bx += block
+            }
+            by += block
+        }
+    }
+}
+
+public enum Renderer {
+    static func workingColorSpace(for image: CGImage) -> CGColorSpace {
+        if let cs = image.colorSpace, cs.model == .rgb { return cs }
+        return CGColorSpace(name: CGColorSpace.sRGB)!
+    }
+
+    static func makeContext(width: Int, height: Int, colorSpace: CGColorSpace) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    }
+
+    /// 元画像にモザイクをかけた「下地」。オブジェクトは含まない（SPEC 5.5: 重なり順は 元画像→モザイク→オブジェクト）。
+    public static func composeBase(_ doc: CanvasState) -> CGImage {
+        let img = doc.image.cgImage
+        guard !doc.mosaics.isEmpty,
+              let ctx = makeContext(width: img.width, height: img.height, colorSpace: workingColorSpace(for: img)),
+              let data = ctx.data
+        else { return img }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        let buf = data.bindMemory(to: UInt8.self, capacity: ctx.bytesPerRow * img.height)
+        for m in doc.mosaics {
+            let block = Mosaic.blockSize(for: m, pixelsPerPoint: doc.image.pixelsPerPoint)
+            Mosaic.pixelate(buffer: buf, width: img.width, height: img.height, bytesPerRow: ctx.bytesPerRow,
+                            rect: m, block: block)
+        }
+        return ctx.makeImage() ?? img
+    }
+
+    /// 書き出し用に全部を焼き込む。ピクセル数・カラープロファイルは元画像のまま。
+    public static func flatten(_ doc: CanvasState) -> CGImage {
+        let base = composeBase(doc)
+        guard !doc.annotations.isEmpty,
+              let ctx = makeContext(width: base.width, height: base.height, colorSpace: workingColorSpace(for: base))
+        else { return base }
+        ctx.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        // 以降は左上原点・下向き y（画像ピクセル座標）
+        ctx.translateBy(x: 0, y: CGFloat(base.height))
+        ctx.scaleBy(x: 1, y: -1)
+        drawAnnotations(doc.annotations, in: ctx)
+        return ctx.makeImage() ?? base
+    }
+
+    /// ctx は画像ピクセル座標・左上原点・下向き y に変換済みであること。
+    public static func drawAnnotations(_ anns: [Annotation], in ctx: CGContext) {
+        for a in anns {
+            switch a {
+            case .arrow(let ar): drawArrow(ar, in: ctx)
+            case .text(let t): drawText(t, in: ctx)
+            }
+        }
+    }
+
+    public static func drawArrow(_ a: ArrowObject, in ctx: CGContext) {
+        ctx.saveGState()
+        let k = ArrowGeometry.scale(for: a.width)
+        // 下側に薄い灰色の影。影のずれは CTM ではなく基底空間（上向き y・デバイス単位）で指定される
+        let scale = ctx.ctm.d.magnitude
+        ctx.setShadow(offset: CGSize(width: 0, height: -1.5 * k * scale),
+                      blur: 2.5 * k * scale,
+                      color: CGColor(gray: 0, alpha: 0.35))
+        ctx.addPath(ArrowGeometry.path(start: a.start, end: a.end, width: a.width))
+        ctx.setFillColor(a.color.cgColor)
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
+    public static func drawText(_ t: TextObject, in ctx: CGContext) {
+        guard !t.text.isEmpty else { return }
+        let pad = TextStyle.padding(for: t.fontSize)
+        let glyphs = TextStyle.glyphPath(text: t.text, fontSize: t.fontSize).path
+        let scale = ctx.ctm.d.magnitude
+        let body = t.fontSize * TextStyle.emboldenRatio
+        ctx.saveGState()
+        ctx.translateBy(x: t.origin.x + pad, y: t.origin.y + pad)
+        ctx.setLineJoin(.round)
+        ctx.setLineCap(.round)
+        // 1回目: 縁取り＋影（丸い角で太く塗る）
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -0.04 * t.fontSize * scale),
+                      blur: 0.06 * t.fontSize * scale, color: CGColor(gray: 0, alpha: 0.35))
+        ctx.addPath(glyphs)
+        ctx.setLineWidth(body + TextStyle.outlineRatio * t.fontSize * 2)
+        ctx.setStrokeColor(t.color.outlineColor)
+        ctx.setFillColor(t.color.outlineColor)
+        ctx.drawPath(using: .fillStroke)
+        ctx.restoreGState()
+        // 2回目: 本体（同じ色の細い輪郭で少し太らせる）
+        ctx.addPath(glyphs)
+        ctx.setLineWidth(body)
+        ctx.setStrokeColor(t.color.cgColor)
+        ctx.setFillColor(t.color.cgColor)
+        ctx.drawPath(using: .fillStroke)
+        ctx.restoreGState()
+    }
+}
