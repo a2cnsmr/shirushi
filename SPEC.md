@@ -4,7 +4,7 @@
 - 状態: 主要仕様は確定。「仮決め」と書いた項目は、スパイクや試用の結果で見直す
 - アプリ名: **Shirushi**（しるし。スクリーンショットに「印を付ける＝注釈する」ことから。
   2026-12-03 決定）
-- リポジトリ名: `shirushi-mac`（同名チェックの注意は 2.5 参照）
+- リポジトリ名: `shirushi`（GitHub: a2cnsmr/shirushi。2026-12-05 決定。同名チェックは 2.5 参照）
 - キャッチコピー案: 「スクリーンショットに、しるしを。」
   ／ 作者原案「エッジの効いたスケッチを、ワンタッチで。」（"Edge sketch, one touch."）
 - GitHub 説明文案: "A macOS app to mark up screenshots pasted from the clipboard — arrows, text, shapes and pixelation, in one touch."
@@ -44,7 +44,7 @@ Apple Silicon ネイティブの通常型（ウィンドウ型）macOSアプリ�
   - SHIRUSHI App（IoTデバイス管理、Shirushi社）
 - 表記はヘボン式の `Shirushi` で確定（2026-12-03）。訓令式の `Sirusi` 案も
   検討したが、デザイン印鑑の会社 Sirusi（sirusi.jp）と意味・分野まで重なるため不採用
-- そのためリポジトリ名は `shirushi` 単体ではなく `shirushi-mac` にする
+- 当初はリポジトリ名を `shirushi-mac` にする予定だったが、2026-12-05 に `shirushi` 単体に決定
   （Madori のときと同じ対処）。Mac App Store に出す場合は、表示名に
   補足を付ける等の追加対処が要るかもしれない（→ 9. Q7 と合わせて公開時に判断）
 
