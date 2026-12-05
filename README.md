@@ -12,6 +12,19 @@ A macOS app to mark up screenshots pasted from the clipboard — arrows, text, s
 - macOS 26 以降（Apple Silicon）
 - ビルドには Xcode（Swift 6）が必要
 
+## インストール
+
+[Releases](https://github.com/a2cnsmr/shirushi/releases) から `Shirushi-x.y.z.zip` をダウンロードして展開し、
+`Shirushi.app` を「アプリケーション」フォルダに移してください。
+
+このアプリは Apple の公証を受けていない簡易署名（アドホック署名）で配布しています。
+
+- ダウンロードした版を初めて開くときは、macOS にブロックされます。
+  一度開こうとした後、「システム設定」→「プライバシーとセキュリティ」→「このまま開く」で開いてください。
+  ターミナルで `xattr -dr com.apple.quarantine /Applications/Shirushi.app` を実行しても開けます。
+  **新しい版に更新するたびに、この手順が必要です。**
+- 更新後、クリップボードの読み取り許可などを、もう一度確認されることがあります。
+
 ## ビルド
 
 ```sh
