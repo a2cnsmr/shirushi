@@ -3,3 +3,27 @@
 build/
 *.xcuserstate
 xcuserdata/
+
+# 手元だけの資料（Skitch の画面、手動テストのスクリーンショット）
+reference/
+
+# 生成AIツールの設定・作業フォルダ
+.claude/
+.codex/
+.cursor/
+.aider*
+.continue/
+.windsurf/
+.gemini/
+.copilot/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.cursorrules
+
+# 秘密情報
+.env
+.env.*
+*.p12
+*.mobileprovision
