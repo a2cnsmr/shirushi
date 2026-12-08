@@ -1,4 +1,5 @@
 import AppKit
+import ShirushiCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controllers: [EditorWindowController] = []
@@ -53,6 +54,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ウィンドウがない時の Cmd+O
     @objc func openDocument(_ sender: Any?) { openWindow().openDocument(sender) }
 
+    // MARK: - アップデートの確認（SPEC 5.11）
+
+    private var checkingForUpdates = false
+
+    /// メニューから選んだ時だけ、GitHub の最新の正式版と比べる（自動では確認しない）
+    @objc func checkForUpdates(_ sender: Any?) {
+        guard !checkingForUpdates else { return }
+        checkingForUpdates = true
+        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        Task { @MainActor in
+            defer { checkingForUpdates = false }
+            let alert = NSAlert()
+            do {
+                switch try await UpdateChecker.check(current: current) {
+                case .newer(let latest):
+                    alert.messageText = "新しいバージョン \(latest.version) があります"
+                    alert.informativeText = "今のバージョンは \(current ?? "?") です。リリースのページからダウンロードできます。"
+                    alert.addButton(withTitle: "リリースのページを開く")
+                    alert.addButton(withTitle: "閉じる")
+                    NSApp.activate()
+                    if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(latest.pageURL) }
+                    return
+                case .upToDate(let latest):
+                    alert.messageText = "最新のバージョンです"
+                    alert.informativeText = "今のバージョンは \(current ?? "?") です（公開中の最新の正式版は \(latest.version)）。"
+                case .noRelease:
+                    alert.messageText = "公開中の正式版はまだありません"
+                    alert.informativeText = "今のバージョンは \(current ?? "?") です。"
+                }
+            } catch UpdateCheckError.unknownCurrentVersion {
+                alert.alertStyle = .warning
+                alert.messageText = "アップデートを確認できませんでした"
+                alert.informativeText = "このアプリのバージョンが分かりません。"
+            } catch {
+                alert.alertStyle = .warning
+                alert.messageText = "アップデートを確認できませんでした"
+                alert.informativeText = "GitHub に接続できませんでした。ネットワークの接続を確かめて、もう一度お試しください。"
+            }
+            alert.addButton(withTitle: "OK")
+            NSApp.activate()
+            alert.runModal()
+        }
+    }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(checkForUpdates(_:)) ? !checkingForUpdates : true
+    }
+
     /// Finder からファイルを開く・Dock にドロップする
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
@@ -68,6 +117,7 @@ enum MainMenu {
 
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Shirushi について", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "アップデートを確認…", action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Shirushi を隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = appMenu.addItem(withTitle: "ほかを隠す", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
