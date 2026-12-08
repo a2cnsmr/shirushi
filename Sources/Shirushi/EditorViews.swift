@@ -33,13 +33,19 @@ struct EditorRootView: View {
     }
 }
 
-/// 上部: 左にトリミングの案内、右に倍率・コピー・保存（SPEC 7）
+/// 上部: 左に画像のサイズとトリミングの案内、右に倍率・コピー・保存（SPEC 7）
 struct TopBar: View {
     @ObservedObject var model: EditorModel
     let controller: EditorWindowController
 
     var body: some View {
         HStack(spacing: 10) {
+            if let size = imageSize {
+                Text("\(Int(size.width)) × \(Int(size.height)) px")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help("書き出すときのサイズ（ピクセル）")
+            }
             if model.tool == .crop {
                 Text("残す範囲をドラッグ → Enter で確定、Esc で取り消し").foregroundStyle(.secondary)
                 Button("確定") { model.applyPendingCrop() }.disabled(model.pendingCrop == nil)
@@ -70,6 +76,16 @@ struct TopBar: View {
         .controlSize(.regular)
         .padding(.horizontal, 12)
         .frame(height: 40)
+    }
+
+    /// 書き出す範囲のピクセル数。トリミング中は選んでいる範囲のサイズを出す
+    private var imageSize: CGSize? {
+        guard let doc = model.document else { return nil }
+        if model.tool == .crop, let rect = model.pendingCrop {
+            let r = rect.integral.intersection(doc.fullRect)
+            if !r.isNull { return r.size }
+        }
+        return doc.visibleRect.size
     }
 }
 
