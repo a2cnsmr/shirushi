@@ -54,11 +54,11 @@ final class EditorModel: ObservableObject {
 
     /// 保存先（2回目以降の Cmd+S は上書き。画像を置き換えたらリセット）
     @Published private(set) var saveURL: URL?
-    /// 今の状態の番号と、最後にコピー・保存した時点の番号（閉じる時の確認に使う）。
+    /// 今の状態の番号と、画像ごとの最後にコピー・保存した時点の番号（閉じる時の確認に使う）。
     /// 変更のたびに新しい番号を振り、Undo / Redo では戻した先の状態の番号に戻す。
-    /// そのため、保存した時点まで取り消せば「未保存の変更なし」になる
+    /// そのため、保存した時点まで取り消せば「未保存の変更なし」になる（画像の置き換えを挟んでも）
     @Published private(set) var stateID = 0
-    @Published private var exportedStateID = 0
+    @Published private var exported = ExportedPoints()
     private var lastStateID = 0
 
     /// モザイク適用済みの下地（描画のたびに作り直さない）
@@ -75,7 +75,7 @@ final class EditorModel: ObservableObject {
     /// 書き出し・閉じる・終了の前に呼び、画面に見えている内容と文書を一致させる
     var finishPendingEdits: (() -> Void)?
 
-    var hasUnexportedChanges: Bool { document != nil && stateID != exportedStateID }
+    var hasUnexportedChanges: Bool { document.map { !exported.isExported(image: $0.image.cgImage, state: stateID) } ?? false }
 
     private func refreshBaseIfNeeded() {
         guard let doc = document else { base = nil; baseKey = nil; return }
@@ -120,11 +120,11 @@ final class EditorModel: ObservableObject {
         saveURL = nil
         commit(CanvasState(image: image), from: before, actionName: "画像の置き換え")
         // 取り込んだだけの状態は「未保存の変更」とみなさない（前の画像を戻すには Undo）
-        exportedStateID = stateID
+        markExported()
     }
 
     func markExported(savedTo url: URL? = nil) {
-        exportedStateID = stateID
+        if let doc = document { exported.mark(image: doc.image.cgImage, state: stateID) }
         if let url { saveURL = url }
     }
 
