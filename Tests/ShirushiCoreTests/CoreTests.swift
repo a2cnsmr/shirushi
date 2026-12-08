@@ -330,3 +330,47 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
     let d = Calendar.current.date(from: c)!
     #expect(ExportName.defaultFileName(for: d) == "Annotated_20261205-090307.png")
 }
+
+// MARK: - はみ出したオブジェクトで画像を広げる（SPEC 5.10）
+
+@Test func overflowingObjectsExpandTheExportWithWhite() {
+    // 黒い画像にして、広げた白い部分と見分ける
+    let ctx = CGContext(data: nil, width: 100, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 60))
+    var doc = CanvasState(image: LoadedImage(cgImage: ctx.makeImage()!))
+    let stroke = Stroke(width: .w3, unit: 1)
+    // 左上へ 20px はみ出す四角（枠の太さ3なので、外側へさらに 1.5px）
+    doc.annotations = [.shape(ShapeObject(kind: .rectangle, start: CGPoint(x: -20, y: -20), end: CGPoint(x: 30, y: 30),
+                                          filled: false, color: .red, stroke: stroke))]
+    #expect(doc.outputRect == CGRect(x: -22, y: -22, width: 122, height: 82))
+    let out = Renderer.flatten(doc)
+    #expect(out.width == 122 && out.height == 82)
+    let px = rgba(out, in: CGColorSpace(name: CGColorSpace.sRGB)!)
+    // 広げた部分は白、元画像は黒のまま、枠は赤
+    #expect(pixel(px, width: 122, x: 1, y: 60) == [0xFF, 0xFF, 0xFF, 0xFF])
+    #expect(pixel(px, width: 122, x: 100, y: 60) == [0x00, 0x00, 0x00, 0xFF])
+    #expect(pixel(px, width: 122, x: 2, y: 20) == [0xFF, 0x25, 0x00, 0xFF])
+
+    // 中へ戻せば元の大きさ
+    doc.annotations = doc.annotations.map { $0.offsetBy(dx: 40, dy: 25) }
+    #expect(doc.outputRect == doc.fullRect)
+    let back = Renderer.flatten(doc)
+    #expect(back.width == 100 && back.height == 60)
+}
+
+@Test func croppedDocumentDoesNotExpand() {
+    var doc = whiteCanvas(200, 100)
+    doc.crop = CGRect(x: 50, y: 20, width: 80, height: 40)
+    doc.annotations = [.line(LineObject(start: CGPoint(x: -50, y: 10), end: CGPoint(x: 300, y: 10), color: .red, stroke: Stroke(width: .w7, unit: 1)))]
+    #expect(doc.outputRect == CGRect(x: 50, y: 20, width: 80, height: 40))
+    let out = Renderer.flatten(doc)
+    #expect(out.width == 80 && out.height == 40)
+}
+
+@Test func emptyTextDoesNotExpand() {
+    var doc = whiteCanvas(100, 60)
+    doc.annotations = [.text(TextObject(origin: CGPoint(x: 300, y: 300), text: "", fontSize: 22, color: .pink))]
+    #expect(doc.outputRect == doc.fullRect)
+}
