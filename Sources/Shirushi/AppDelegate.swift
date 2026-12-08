@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// コピーも保存もしていないウィンドウがあれば、終了前に確認する（SPEC 5.7）
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // 入力中の文字も変更として数える
+        controllers.forEach { $0.model.finishPendingEdits?() }
         let dirty = controllers.filter { $0.model.hasUnexportedChanges }
         guard !dirty.isEmpty else { return .terminateNow }
         let alert = NSAlert()

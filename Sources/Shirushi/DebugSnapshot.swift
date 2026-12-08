@@ -36,7 +36,7 @@ enum DebugSnapshot {
             guard let view = wc.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(2) }
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
-            if let flat = m.document.map(Renderer.flatten) {
+            if let flat = m.document.flatMap({ try? Renderer.flatten($0) }) {
                 try? ImageCodec.encode(flat, dpi: d.image.dpi).write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-export.png")))
             }
             exit(0)

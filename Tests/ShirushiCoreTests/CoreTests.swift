@@ -79,7 +79,7 @@ func pixel(_ buf: [UInt8], width: Int, x: Int, y: Int) -> [UInt8] {
 
 // MARK: - モザイク
 
-@Test func mosaicIsBlockAverageAndStaysInsideRegion() {
+@Test func mosaicIsBlockAverageAndStaysInsideRegion() throws {
     let src = makeP3Image(width: 120, height: 80)
     var doc = CanvasState(image: LoadedImage(cgImage: src))
     let region = CGRect(x: 24, y: 12, width: 48, height: 36)
@@ -88,7 +88,7 @@ func pixel(_ buf: [UInt8], width: Int, x: Int, y: Int) -> [UInt8] {
     #expect(block >= 12)
 
     let cs = CGColorSpace(name: CGColorSpace.displayP3)!
-    let a = rgba(src, in: cs), b = rgba(Renderer.composeBase(doc), in: cs)
+    let a = rgba(src, in: cs), b = rgba(try Renderer.composeBase(doc), in: cs)
     // 範囲外は不変
     for (x, y) in [(0, 0), (23, 30), (72, 30), (50, 11), (50, 48), (119, 79)] {
         #expect(pixel(a, width: 120, x: x, y: y) == pixel(b, width: 120, x: x, y: y))
@@ -98,7 +98,7 @@ func pixel(_ buf: [UInt8], width: Int, x: Int, y: Int) -> [UInt8] {
     #expect(pixel(b, width: 120, x: 24, y: 12) != pixel(b, width: 120, x: 24 + block, y: 12))
 }
 
-@Test func annotationsStayAboveMosaic() {
+@Test func annotationsStayAboveMosaic() throws {
     // 矢印を置いた後にモザイクをかけても、矢印はくっきり残る（SPEC 5.5）
     let white = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -108,7 +108,7 @@ func pixel(_ buf: [UInt8], width: Int, x: Int, y: Int) -> [UInt8] {
     doc.annotations = [.arrow(ArrowObject(start: CGPoint(x: 10, y: 50), end: CGPoint(x: 190, y: 50),
                                           color: .pink, stroke: Stroke(width: .w3, unit: 1)))]
     doc.mosaics = [CGRect(x: 0, y: 0, width: 200, height: 100)]
-    let out = rgba(Renderer.flatten(doc), in: CGColorSpace(name: CGColorSpace.sRGB)!)
+    let out = rgba(try Renderer.flatten(doc), in: CGColorSpace(name: CGColorSpace.sRGB)!)
     // 矢印の軸の中心はピンクのまま
     #expect(pixel(out, width: 200, x: 100, y: 50) == [0xFF, 0x2D, 0x6C, 0xFF])
 }
@@ -242,7 +242,7 @@ func recovered(_ truth: String, _ got: String) -> Double {
     doc.annotations.append(.text(TextObject(origin: CGPoint(x: 60, y: 420), text: "aiuoe123\nあいうえお123", fontSize: 50, color: .pink)))
     doc.annotations.append(.text(TextObject(origin: CGPoint(x: 420, y: 200), text: "日本語を入力します", fontSize: 22, color: .pink)))
     doc.annotations.append(.text(TextObject(origin: CGPoint(x: 470, y: 470), text: "本入", fontSize: 60, color: .pink)))
-    let img = Renderer.flatten(doc)
+    let img = try Renderer.flatten(doc)
     try ImageCodec.encode(img, dpi: CGSize(width: 72, height: 72))
         .write(to: URL(fileURLWithPath: out).appendingPathComponent("look-sample.png"))
 }
@@ -269,12 +269,12 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
     return CanvasState(image: LoadedImage(cgImage: ctx.makeImage()!))
 }
 
-@Test func cropExportsOnlyTheRegionAndKeepsObjectPositions() {
+@Test func cropExportsOnlyTheRegionAndKeepsObjectPositions() throws {
     var doc = whiteCanvas(200, 100)
     // 元画像の (60, 30) に赤い点（太さ7の極短ライン）
     doc.annotations = [.line(LineObject(start: CGPoint(x: 60, y: 30), end: CGPoint(x: 60.1, y: 30), color: .red, stroke: Stroke(width: .w7, unit: 1)))]
     doc.crop = CGRect(x: 50, y: 20, width: 80, height: 40)
-    let out = Renderer.flatten(doc)
+    let out = try Renderer.flatten(doc)
     #expect(out.width == 80 && out.height == 40)
     let px = rgba(out, in: CGColorSpace(name: CGColorSpace.sRGB)!)
     // トリミング後は (10, 10) に来る
@@ -333,7 +333,7 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
 
 // MARK: - はみ出したオブジェクトで画像を広げる（SPEC 5.10）
 
-@Test func overflowingObjectsExpandTheExportWithWhite() {
+@Test func overflowingObjectsExpandTheExportWithWhite() throws {
     // 黒い画像にして、広げた白い部分と見分ける
     let ctx = CGContext(data: nil, width: 100, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -345,7 +345,7 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
     doc.annotations = [.shape(ShapeObject(kind: .rectangle, start: CGPoint(x: -20, y: -20), end: CGPoint(x: 30, y: 30),
                                           filled: false, color: .red, stroke: stroke))]
     #expect(doc.outputRect == CGRect(x: -22, y: -22, width: 122, height: 82))
-    let out = Renderer.flatten(doc)
+    let out = try Renderer.flatten(doc)
     #expect(out.width == 122 && out.height == 82)
     let px = rgba(out, in: CGColorSpace(name: CGColorSpace.sRGB)!)
     // 広げた部分は白、元画像は黒のまま、枠は赤
@@ -356,16 +356,16 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
     // 中へ戻せば元の大きさ
     doc.annotations = doc.annotations.map { $0.offsetBy(dx: 40, dy: 25) }
     #expect(doc.outputRect == doc.fullRect)
-    let back = Renderer.flatten(doc)
+    let back = try Renderer.flatten(doc)
     #expect(back.width == 100 && back.height == 60)
 }
 
-@Test func croppedDocumentDoesNotExpand() {
+@Test func croppedDocumentDoesNotExpand() throws {
     var doc = whiteCanvas(200, 100)
     doc.crop = CGRect(x: 50, y: 20, width: 80, height: 40)
     doc.annotations = [.line(LineObject(start: CGPoint(x: -50, y: 10), end: CGPoint(x: 300, y: 10), color: .red, stroke: Stroke(width: .w7, unit: 1)))]
     #expect(doc.outputRect == CGRect(x: 50, y: 20, width: 80, height: 40))
-    let out = Renderer.flatten(doc)
+    let out = try Renderer.flatten(doc)
     #expect(out.width == 80 && out.height == 40)
 }
 
@@ -394,4 +394,14 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
     let pre = #"{"tag_name":"v0.3.0","html_url":"https://example.com","prerelease":true,"draft":false}"#
     #expect(LatestRelease.parse(Data(pre.utf8)) == nil)
     #expect(LatestRelease.parse(Data("not json".utf8)) == nil)
+}
+
+// MARK: - 書き出しの失敗（途中の画像で代用しない）
+
+@Test func tooLargeExportFailsInsteadOfDroppingObjects() {
+    var doc = whiteCanvas(100, 60)
+    // はみ出したオブジェクトを遠くへ動かして、上限を超える大きさにする
+    doc.annotations = [.shape(ShapeObject(kind: .rectangle, start: CGPoint(x: 40_000, y: 10), end: CGPoint(x: 40_050, y: 40),
+                                          filled: true, color: .black, stroke: Stroke(width: .w3, unit: 1)))]
+    #expect(throws: RenderError.tooLarge(width: 40_050, height: 60)) { try Renderer.flatten(doc) }
 }

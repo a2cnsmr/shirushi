@@ -48,7 +48,27 @@ public enum Mosaic {
     }
 }
 
+/// 書き出しに失敗した。途中の画像（モザイクや描き込みが入っていないもの）は決して返さない
+public enum RenderError: LocalizedError, Equatable {
+    /// 書き出す画像が大きすぎる（はみ出したオブジェクトを遠くへ動かした時など）
+    case tooLarge(width: Int, height: Int)
+    /// 作業用の画像を用意できなかった（メモリ不足など）
+    case failed
+
+    public var errorDescription: String? {
+        switch self {
+        case .tooLarge(let w, let h):
+            "画像が大きすぎるため書き出せません（\(w) × \(h) px。一辺 \(Renderer.maxSide) px まで）。画像の外に離れて置いたオブジェクトがないか確かめてください。"
+        case .failed:
+            "画像を書き出せませんでした。メモリが足りない可能性があります。"
+        }
+    }
+}
+
 public enum Renderer {
+    /// 書き出す画像の一辺の上限（px）。6K の Retina 画面のスクリーンショットでも余裕がある
+    public static let maxSide = 32_768
+
     static func workingColorSpace(for image: CGImage) -> CGColorSpace {
         if let cs = image.colorSpace, cs.model == .rgb { return cs }
         return CGColorSpace(name: CGColorSpace.sRGB)!
@@ -60,12 +80,13 @@ public enum Renderer {
     }
 
     /// 元画像にモザイクをかけた「下地」。オブジェクトは含まない（SPEC 5.5: 重なり順は 元画像→モザイク→オブジェクト）。
-    public static func composeBase(_ doc: CanvasState) -> CGImage {
+    /// モザイクをかけられなかった時は、元画像を返さずに失敗する（隠したはずの部分が出ないように）
+    public static func composeBase(_ doc: CanvasState) throws -> CGImage {
         let img = doc.image.cgImage
-        guard !doc.mosaics.isEmpty,
-              let ctx = makeContext(width: img.width, height: img.height, colorSpace: workingColorSpace(for: img)),
+        guard !doc.mosaics.isEmpty else { return img }
+        guard let ctx = makeContext(width: img.width, height: img.height, colorSpace: workingColorSpace(for: img)),
               let data = ctx.data
-        else { return img }
+        else { throw RenderError.failed }
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
         let buf = data.bindMemory(to: UInt8.self, capacity: ctx.bytesPerRow * img.height)
         for m in doc.mosaics {
@@ -73,20 +94,25 @@ public enum Renderer {
             Mosaic.pixelate(buffer: buf, width: img.width, height: img.height, bytesPerRow: ctx.bytesPerRow,
                             rect: m, block: block)
         }
-        return ctx.makeImage() ?? img
+        guard let out = ctx.makeImage() else { throw RenderError.failed }
+        return out
     }
 
     /// 書き出し用に全部を焼き込む。カラープロファイルは元画像のまま、大きさは outputRect
     /// （トリミング範囲、またははみ出したオブジェクトの分だけ広げた範囲。広げた分は白。SPEC 5.6 / 5.10）。
-    public static func flatten(_ doc: CanvasState) -> CGImage {
-        let base = composeBase(doc)
+    /// どこかで失敗したら RenderError を投げる。途中の画像で代用しない
+    public static func flatten(_ doc: CanvasState) throws -> CGImage {
         let out = doc.outputRect
+        let w = Int(out.width), h = Int(out.height)
+        guard w <= maxSide, h <= maxSide else { throw RenderError.tooLarge(width: w, height: h) }
+        let base = try composeBase(doc)
         if doc.annotations.isEmpty {
-            if out != doc.fullRect, let cropped = base.cropping(to: out) { return cropped }
-            return base
+            if out == doc.fullRect { return base }
+            guard let cropped = base.cropping(to: out) else { throw RenderError.failed }
+            return cropped
         }
-        guard let ctx = makeContext(width: Int(out.width), height: Int(out.height), colorSpace: workingColorSpace(for: base))
-        else { return base }
+        guard let ctx = makeContext(width: w, height: h, colorSpace: workingColorSpace(for: base))
+        else { throw RenderError.failed }
         // 以降は左上原点・下向き y（画像ピクセル座標）
         ctx.translateBy(x: 0, y: out.height)
         ctx.scaleBy(x: 1, y: -1)
@@ -106,7 +132,8 @@ public enum Renderer {
         ctx.draw(base, in: doc.fullRect)
         ctx.restoreGState()
         drawAnnotations(doc.annotations, in: ctx)
-        return ctx.makeImage() ?? base
+        guard let image = ctx.makeImage() else { throw RenderError.failed }
+        return image
     }
 
     /// ctx は画像ピクセル座標・左上原点・下向き y に変換済みであること。

@@ -44,6 +44,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     /// コピーも保存もしていない変更があれば、閉じる前に確認する（SPEC 5.7）
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        model.finishPendingEdits?()
         guard model.hasUnexportedChanges else { return true }
         let alert = discardAlert()
         alert.beginSheetModal(for: sender) { resp in
@@ -121,9 +122,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     /// Cmd+Shift+C: モザイクと描き込みを含む画像全体をコピー（SPEC 5.7）
     @objc func copyImage(_ sender: Any?) {
+        model.finishPendingEdits?()
         guard let doc = model.document else { NSSound.beep(); return }
         do {
-            try PasteboardIO.write(Renderer.flatten(doc), dpi: doc.image.dpi, to: .general)
+            try PasteboardIO.write(try Renderer.flatten(doc), dpi: doc.image.dpi, to: .general)
             model.markExported()
         } catch {
             presentError(error)
@@ -132,10 +134,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     /// Cmd+S: 初回はダイアログ、2回目以降は同じファイルに上書き（SPEC 5.7）
     @objc func saveDocument(_ sender: Any?) {
+        model.finishPendingEdits?()
         if let url = model.saveURL { write(to: url) } else { saveDocumentAs(sender) }
     }
 
     @objc func saveDocumentAs(_ sender: Any?) {
+        model.finishPendingEdits?()
         guard model.document != nil, let window else { NSSound.beep(); return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
@@ -149,7 +153,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private func write(to url: URL) {
         guard let doc = model.document else { return }
         do {
-            try ImageCodec.encode(Renderer.flatten(doc), dpi: doc.image.dpi, type: .png).write(to: url, options: .atomic)
+            try ImageCodec.encode(try Renderer.flatten(doc), dpi: doc.image.dpi, type: .png).write(to: url, options: .atomic)
             model.markExported(savedTo: url)
         } catch {
             presentError(error)

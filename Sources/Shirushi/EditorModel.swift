@@ -68,12 +68,17 @@ final class EditorModel: ObservableObject {
     weak var window: NSWindow?
     var undoManager: UndoManager? { window?.undoManager }
 
+    /// 入力中の文字などを文書に確定させる（キャンバスが設定する）。
+    /// 書き出し・閉じる・終了の前に呼び、画面に見えている内容と文書を一致させる
+    var finishPendingEdits: (() -> Void)?
+
     var hasUnexportedChanges: Bool { document != nil && changeCount != exportedChangeCount }
 
     private func refreshBaseIfNeeded() {
         guard let doc = document else { base = nil; baseKey = nil; return }
         if let k = baseKey, k.0 === doc.image.cgImage, k.1 == doc.mosaics { return }
-        base = Renderer.composeBase(doc)
+        // 失敗したら下地を出さない（モザイクのない元画像を見せない）
+        base = try? Renderer.composeBase(doc)
         baseKey = (doc.image.cgImage, doc.mosaics)
     }
 
