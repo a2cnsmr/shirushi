@@ -52,8 +52,10 @@ final class EditorModel: ObservableObject {
     /// トリミングツールで選んでいる途中の範囲
     @Published var pendingCrop: CGRect?
 
-    /// 保存先（2回目以降の Cmd+S は上書き。画像を置き換えたらリセット）
-    @Published private(set) var saveURL: URL?
+    /// 保存先（2回目以降の Cmd+S は上書き）。画像ごとに覚えるので、置き換えた直後は空（保存ダイアログ）。
+    /// Undo で前の画像に戻れば、その画像の保存先になる（別の画像のファイルを上書きしない）
+    var saveURL: URL? { document.flatMap { saveTargets.url(for: $0.image.cgImage) } }
+    @Published private var saveTargets = SaveTargets()
     /// 今の状態の番号と、画像ごとの最後にコピー・保存した時点の番号（閉じる時の確認に使う）。
     /// 変更のたびに新しい番号を振り、Undo / Redo では戻した先の状態の番号に戻す。
     /// そのため、保存した時点まで取り消せば「未保存の変更なし」になる（画像の置き換えを挟んでも）
@@ -117,7 +119,6 @@ final class EditorModel: ObservableObject {
         selectedID = nil
         pendingCrop = nil
         zoom = nil
-        saveURL = nil
         commit(CanvasState(image: image), from: before, actionName: "画像の置き換え")
         // 取り込んだだけの状態は「未保存の変更」とみなさない（前の画像を戻すには Undo）
         markExported()
@@ -125,7 +126,7 @@ final class EditorModel: ObservableObject {
 
     func markExported(savedTo url: URL? = nil) {
         if let doc = document { exported.mark(image: doc.image.cgImage, state: stateID) }
-        if let url { saveURL = url }
+        if let url, let doc = document { saveTargets.set(url, for: doc.image.cgImage) }
     }
 
     // MARK: - 選択中のオブジェクト
