@@ -51,6 +51,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     init(model: EditorModel) {
         self.model = model
         super.init(frame: .zero)
+        model.finishPendingEdits = { [weak self] in self?.endTextEditing() }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -499,6 +500,11 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     func endTextEditing() {
         guard let tv = textView, let e = editing, let d = doc else { return }
+        // 変換中（未確定）の文字があれば、そのまま確定させてから読む
+        if tv.hasMarkedText() {
+            tv.unmarkText()
+            tv.inputContext?.discardMarkedText()
+        }
         let text = tv.string
         tv.removeFromSuperview()
         textView = nil
