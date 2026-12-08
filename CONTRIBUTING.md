@@ -28,3 +28,5 @@ feat!: オブジェクトのコピー形式を変える      ← 互換性のな
 - `Resources/Info.plist` のバージョンの行末にある `<!-- x-release-please-version -->` は release-please の目印です。消さないでください
 - main にマージされるたびに、[release-please](https://github.com/googleapis/release-please) が「次のリリース PR」を自動で作成・更新します。この PR に、バージョンの更新と `CHANGELOG.md` の追記が含まれます
 - メンテナーがリリース PR をマージすると、タグ `vX.Y.Z` と GitHub Release が作られます
+- 続けて、ワークフロー（`.github/workflows/release-zip.yml`）がタグからアプリをビルドし、`Shirushi-X.Y.Z.zip` をリリースに添付します。リリースノートにはインストール手順と zip の SHA-256 を追記します
+- zip の添付に失敗した時や作り直す時は、Actions の「release-zip」をタグを指定して手動で実行します
