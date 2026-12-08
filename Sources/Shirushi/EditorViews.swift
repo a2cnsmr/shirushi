@@ -78,14 +78,14 @@ struct TopBar: View {
         .frame(height: 40)
     }
 
-    /// 書き出す範囲のピクセル数。トリミング中は選んでいる範囲のサイズを出す
+    /// 書き出す範囲のピクセル数（はみ出しで広がった分を含む）。トリミング中は選んでいる範囲のサイズを出す
     private var imageSize: CGSize? {
         guard let doc = model.document else { return nil }
         if model.tool == .crop, let rect = model.pendingCrop {
             let r = rect.integral.intersection(doc.fullRect)
             if !r.isNull { return r.size }
         }
-        return doc.visibleRect.size
+        return doc.outputRect.size
     }
 }
 

@@ -24,6 +24,10 @@ enum DebugSnapshot {
             .text(TextObject(origin: CGPoint(x: W * 0.1, y: H * 0.5), text: "しるしを付ける\nShirushi", fontSize: 22 * s.unit, color: .pink)),
         ]
         d.mosaics = [CGRect(x: W * 0.75, y: H * 0.7, width: W * 0.2, height: H * 0.15)]
+        // はみ出しの見本: 左上へはみ出す四角（SPEC 5.10）
+        if env["SHIRUSHI_DEBUG_OVERFLOW"] != nil {
+            d.annotations.append(.shape(ShapeObject(kind: .rectangle, start: CGPoint(x: -W * 0.1, y: -H * 0.2), end: CGPoint(x: W * 0.1, y: H * 0.15), filled: false, color: .red, stroke: s)))
+        }
         if env["SHIRUSHI_DEBUG_CROP"] != nil { d.crop = CGRect(x: W * 0.05, y: H * 0.05, width: W * 0.8, height: H * 0.85) }
         m.setLive(d)
         m.selectedID = d.annotations[1].id

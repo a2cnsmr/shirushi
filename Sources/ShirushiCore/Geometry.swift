@@ -148,6 +148,30 @@ public enum TextStyle {
     }
 }
 
+extension Annotation {
+    /// 描いたときに色が付く範囲（線の太さ・矢じり・影・縁取りを含む。画像ピクセル）。何も描かないなら .null
+    public var renderBounds: CGRect {
+        switch self {
+        case .arrow(let a):
+            let k = ArrowGeometry.scale(for: a.stroke)
+            let r = ArrowGeometry.path(start: a.start, end: a.end, stroke: a.stroke).boundingBoxOfPath
+            // 影（下へ 1.5、ぼかし 2.5）の分
+            return r.isNull ? .null : r.insetBy(dx: -2.5 * k, dy: -2.5 * k).union(r.offsetBy(dx: 0, dy: 4 * k))
+        case .line(let l):
+            let r = CGRect(x: min(l.start.x, l.end.x), y: min(l.start.y, l.end.y),
+                           width: abs(l.end.x - l.start.x), height: abs(l.end.y - l.start.y))
+            return r.insetBy(dx: -l.stroke.pixels / 2, dy: -l.stroke.pixels / 2)
+        case .shape(let s):
+            return s.filled ? s.rect : s.rect.insetBy(dx: -s.stroke.pixels / 2, dy: -s.stroke.pixels / 2)
+        case .text(let t):
+            guard !t.text.isEmpty else { return .null } // 入力前の空の文字は広げない
+            // 余白の外へ出る縁取りと影の分
+            let extra = t.fontSize * 0.1
+            return TextStyle.bounds(of: t).insetBy(dx: -extra, dy: -extra)
+        }
+    }
+}
+
 public enum HitTest {
     /// 上にあるもの（配列の後ろ）から探す。tolerance は画像ピクセル。
     /// 枠だけの図形は線の上だけ、塗りつぶしは内側もつかめる（SPEC 5.3）。

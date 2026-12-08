@@ -76,22 +76,37 @@ public enum Renderer {
         return ctx.makeImage() ?? img
     }
 
-    /// 書き出し用に全部を焼き込む。カラープロファイルは元画像のまま、大きさはトリミング範囲（SPEC 5.6）。
+    /// 書き出し用に全部を焼き込む。カラープロファイルは元画像のまま、大きさは outputRect
+    /// （トリミング範囲、またははみ出したオブジェクトの分だけ広げた範囲。広げた分は白。SPEC 5.6 / 5.10）。
     public static func flatten(_ doc: CanvasState) -> CGImage {
         let base = composeBase(doc)
-        var out = base
-        if !doc.annotations.isEmpty,
-           let ctx = makeContext(width: base.width, height: base.height, colorSpace: workingColorSpace(for: base)) {
-            ctx.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
-            // 以降は左上原点・下向き y（画像ピクセル座標）
-            ctx.translateBy(x: 0, y: CGFloat(base.height))
-            ctx.scaleBy(x: 1, y: -1)
-            drawAnnotations(doc.annotations, in: ctx)
-            out = ctx.makeImage() ?? base
+        let out = doc.outputRect
+        if doc.annotations.isEmpty {
+            if out != doc.fullRect, let cropped = base.cropping(to: out) { return cropped }
+            return base
         }
-        let v = doc.visibleRect
-        if v != doc.fullRect, let cropped = out.cropping(to: v) { return cropped }
-        return out
+        guard let ctx = makeContext(width: Int(out.width), height: Int(out.height), colorSpace: workingColorSpace(for: base))
+        else { return base }
+        // 以降は左上原点・下向き y（画像ピクセル座標）
+        ctx.translateBy(x: 0, y: out.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: -out.minX, y: -out.minY)
+        if !doc.fullRect.contains(out) {
+            // 広げた部分だけを白にする（元画像の透明な部分はそのまま残す）
+            let outside = CGMutablePath()
+            outside.addRect(out)
+            outside.addRect(doc.fullRect)
+            ctx.addPath(outside)
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            ctx.fillPath(using: .evenOdd)
+        }
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: doc.pixelSize.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(base, in: doc.fullRect)
+        ctx.restoreGState()
+        drawAnnotations(doc.annotations, in: ctx)
+        return ctx.makeImage() ?? base
     }
 
     /// ctx は画像ピクセル座標・左上原点・下向き y に変換済みであること。

@@ -220,6 +220,14 @@ public struct CanvasState {
         return c
     }
 
+    /// 書き出す範囲（元画像のピクセル座標）。トリミングしていなければ、はみ出したオブジェクトの分だけ広げる。
+    /// 広げた分は白で塗る。毎回オブジェクトから計算するので、はみ出しがなくなれば元の大きさに戻る（SPEC 5.10）
+    public var outputRect: CGRect {
+        if crop != nil { return visibleRect }
+        let r = annotations.reduce(fullRect) { $0.union($1.renderBounds) }.integral
+        return r.isNull || r.isInfinite ? fullRect : r
+    }
+
     public func annotation(id: UUID) -> Annotation? { annotations.first { $0.id == id } }
 
     public mutating func replace(_ a: Annotation) {

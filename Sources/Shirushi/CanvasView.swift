@@ -63,10 +63,39 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     private var doc: CanvasState? { model.document }
 
-    /// 表示する範囲（画像ピクセル）。トリミング中は全体を見せる
+    /// 表示する範囲（画像ピクセル）。トリミング中は元画像の全体を見せる。
+    /// それ以外は書き出す範囲（はみ出したオブジェクトの分だけ広がる。SPEC 5.10）
+    private func paper(of d: CanvasState) -> CGRect {
+        model.tool == .crop ? d.fullRect : d.outputRect
+    }
+
     var region: CGRect {
+        if let f = frozen { return f.region }
         guard let d = doc else { return .zero }
-        return model.tool == .crop ? d.fullRect : d.visibleRect
+        return paper(of: d)
+    }
+
+    /// 描いている間（ドラッグ中・文字の入力中）は倍率と位置を止める。
+    /// はみ出して範囲が広がっても、描いている絵が動かないようにするため。終わったら合わせ直す
+    private var frozen: (region: CGRect, scale: CGFloat, imageRect: CGRect)?
+
+    private func freezeLayout() {
+        if frozen == nil { frozen = (region, scale, imageRect) }
+    }
+
+    private func unfreezeLayout() {
+        guard let f = frozen else { return }
+        let anchor = toView(CGPoint.zero)
+        frozen = nil
+        updateFrameSize()
+        // 倍率が同じなら、元画像が画面上で動かないようにスクロールをずらす（左や上に広がった時）
+        guard scale == f.scale, let clip = enclosingScrollView?.contentView else { return }
+        let a = toView(CGPoint.zero)
+        let dx = a.x - anchor.x, dy = a.y - anchor.y
+        if dx != 0 || dy != 0 {
+            clip.scroll(to: CGPoint(x: clip.bounds.minX + dx, y: clip.bounds.minY + dy))
+            enclosingScrollView?.reflectScrolledClipView(clip)
+        }
     }
 
     private var viewportSize: CGSize { enclosingScrollView?.contentSize ?? bounds.size }
@@ -79,9 +108,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         return max(0.02, min(fit, 1 / d.image.pixelsPerPoint))
     }
 
-    var scale: CGFloat { model.zoom ?? fitScale }
+    var scale: CGFloat { frozen?.scale ?? model.zoom ?? fitScale }
 
     var imageRect: CGRect {
+        if let f = frozen { return f.imageRect }
         let r = region, s = scale
         let w = r.width * s, h = r.height * s
         return CGRect(x: max(Self.margin, ((bounds.width - w) / 2).rounded()),
@@ -120,7 +150,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     override func resetCursorRects() {
-        if doc != nil { addCursorRect(imageRect, cursor: .crosshair) }
+        // 画像の外でも描き始められる（はみ出した分は広がる）
+        if doc != nil { addCursorRect(visibleRect, cursor: .crosshair) }
     }
 
     // MARK: - 描画
@@ -130,15 +161,17 @@ final class CanvasView: NSView, NSTextViewDelegate {
         bounds.fill()
         guard let d = doc, let base = model.base, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let ir = imageRect, r = region, s = scale
+        // 描いている間は region が止まっているので、今の書き出し範囲を別に求める
+        let pr = frozen == nil ? ir : toView(paper(of: d))
 
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 6, color: NSColor.black.withAlphaComponent(0.3).cgColor)
-        NSColor.white.setFill(); ir.fill()
+        NSColor.white.setFill(); pr.fill()
         ctx.restoreGState()
 
         // 以降は画像ピクセル座標（左上原点・下向き y）
         ctx.saveGState()
-        ctx.clip(to: ir)
+        ctx.clip(to: pr)
         ctx.translateBy(x: ir.minX - r.minX * s, y: ir.minY - r.minY * s)
         ctx.scaleBy(x: s, y: s)
         ctx.saveGState()
@@ -233,6 +266,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             if let a = model.selected {
                 for (h, hp) in Handle.handles(for: a) where hypot(toView(hp).x - vp.x, toView(hp).y - vp.y) <= Self.handleReach {
                     drag = .handle(before: d, id: a.id, handle: h)
+                    freezeLayout()
                     return
                 }
             }
@@ -242,6 +276,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 model.syncToolSettings(with: hit)
                 if event.clickCount == 2, case .text(let t) = hit { beginTextEditing(existing: t); return }
                 drag = .move(before: d, id: hit.id, last: p, moved: false)
+                freezeLayout()
                 needsDisplay = true
                 return
             }
@@ -259,6 +294,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             return
         case .mosaic, .crop: return
         }
+        freezeLayout()
         var nd = d
         nd.annotations.append(new)
         model.setLive(nd)
@@ -328,6 +364,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             let rect = rectBetween(o, c)
             if rect.width * scale >= 8, rect.height * scale >= 8 { model.pendingCrop = rect }
         }
+        if textView == nil { unfreezeLayout() }
         needsDisplay = true
     }
 
@@ -396,6 +433,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     private func beginTextEditing(new t: TextObject) {
         guard let d = doc else { return }
+        freezeLayout()
         editing = (t.id, true, d)
         var nd = d
         nd.annotations.append(.text(t))
@@ -410,6 +448,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     private func showTextView(for t: TextObject) {
+        freezeLayout()
         let tv = CanvasTextView(frame: .zero)
         tv.delegate = self
         tv.onEnd = { [weak self] in self?.endTextEditing() }
@@ -478,6 +517,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             if nd.annotations != e.before.annotations { model.commit(nd, from: e.before, actionName: "テキスト") }
             model.selectedID = e.id
         }
+        unfreezeLayout()
         needsDisplay = true
     }
 }
