@@ -54,9 +54,12 @@ final class EditorModel: ObservableObject {
 
     /// 保存先（2回目以降の Cmd+S は上書き。画像を置き換えたらリセット）
     @Published private(set) var saveURL: URL?
-    /// 変更の回数と、最後にコピー・保存した時点の回数（閉じる時の確認に使う）
-    @Published private(set) var changeCount = 0
-    private var exportedChangeCount = 0
+    /// 今の状態の番号と、最後にコピー・保存した時点の番号（閉じる時の確認に使う）。
+    /// 変更のたびに新しい番号を振り、Undo / Redo では戻した先の状態の番号に戻す。
+    /// そのため、保存した時点まで取り消せば「未保存の変更なし」になる
+    @Published private(set) var stateID = 0
+    @Published private var exportedStateID = 0
+    private var lastStateID = 0
 
     /// モザイク適用済みの下地（描画のたびに作り直さない）
     private(set) var base: CGImage?
@@ -72,7 +75,7 @@ final class EditorModel: ObservableObject {
     /// 書き出し・閉じる・終了の前に呼び、画面に見えている内容と文書を一致させる
     var finishPendingEdits: (() -> Void)?
 
-    var hasUnexportedChanges: Bool { document != nil && changeCount != exportedChangeCount }
+    var hasUnexportedChanges: Bool { document != nil && stateID != exportedStateID }
 
     private func refreshBaseIfNeeded() {
         guard let doc = document else { base = nil; baseKey = nil; return }
@@ -87,21 +90,23 @@ final class EditorModel: ObservableObject {
 
     /// 確定した変更。before を Undo 先として積む
     func commit(_ doc: CanvasState?, from before: CanvasState?, actionName: String) {
+        let beforeID = stateID
         document = doc
-        changeCount += 1
-        registerUndo(restoring: before, actionName: actionName)
+        lastStateID += 1
+        stateID = lastStateID
+        registerUndo(restoring: before, id: beforeID, actionName: actionName)
     }
 
-    private func registerUndo(restoring old: CanvasState?, actionName: String) {
+    private func registerUndo(restoring old: CanvasState?, id oldID: Int, actionName: String) {
         guard let um = undoManager else { return }
         um.registerUndo(withTarget: self) { m in
             MainActor.assumeIsolated {
-                let current = m.document
+                let current = m.document, currentID = m.stateID
                 m.document = old
-                m.changeCount += 1
+                m.stateID = oldID
                 if let id = m.selectedID, old?.annotation(id: id) == nil { m.selectedID = nil }
                 m.pendingCrop = nil
-                m.registerUndo(restoring: current, actionName: actionName)
+                m.registerUndo(restoring: current, id: currentID, actionName: actionName)
             }
         }
         um.setActionName(actionName)
@@ -115,11 +120,11 @@ final class EditorModel: ObservableObject {
         saveURL = nil
         commit(CanvasState(image: image), from: before, actionName: "画像の置き換え")
         // 取り込んだだけの状態は「未保存の変更」とみなさない（前の画像を戻すには Undo）
-        exportedChangeCount = changeCount
+        exportedStateID = stateID
     }
 
     func markExported(savedTo url: URL? = nil) {
-        exportedChangeCount = changeCount
+        exportedStateID = stateID
         if let url { saveURL = url }
     }
 
