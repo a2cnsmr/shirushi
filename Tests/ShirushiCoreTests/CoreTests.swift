@@ -374,3 +374,24 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
     doc.annotations = [.text(TextObject(origin: CGPoint(x: 300, y: 300), text: "", fontSize: 22, color: .pink))]
     #expect(doc.outputRect == doc.fullRect)
 }
+
+// MARK: - アップデートの確認（SPEC 5.11）
+
+@Test func versionsCompareNumerically() {
+    #expect(AppVersion("v0.2.0")! > AppVersion("0.1.0")!)
+    #expect(AppVersion("0.10.0")! > AppVersion("0.9.9")!)
+    #expect(AppVersion("1.2")! == AppVersion("v1.2.0")!)
+    #expect(AppVersion("1.2.3")!.description == "1.2.3")
+    #expect(AppVersion("0.2.0-beta") == nil)
+    #expect(AppVersion("") == nil)
+}
+
+@Test func latestReleaseSkipsPrereleases() {
+    let ok = #"{"tag_name":"v0.2.0","html_url":"https://github.com/a2cnsmr/shirushi/releases/tag/v0.2.0","prerelease":false,"draft":false}"#
+    let r = LatestRelease.parse(Data(ok.utf8))
+    #expect(r?.version == AppVersion("0.2.0")!)
+    #expect(r?.pageURL.absoluteString == "https://github.com/a2cnsmr/shirushi/releases/tag/v0.2.0")
+    let pre = #"{"tag_name":"v0.3.0","html_url":"https://example.com","prerelease":true,"draft":false}"#
+    #expect(LatestRelease.parse(Data(pre.utf8)) == nil)
+    #expect(LatestRelease.parse(Data("not json".utf8)) == nil)
+}

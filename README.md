@@ -25,6 +25,8 @@ A macOS app to mark up screenshots pasted from the clipboard — arrows, text, s
   **新しい版に更新するたびに、この手順が必要です。**
 - 更新後、クリップボードの読み取り許可などを、もう一度確認されることがあります。
 
+新しい版が出ているかは、メニューの「Shirushi」→「アップデートを確認…」で確かめられます。
+
 ## ビルド
 
 ```sh
