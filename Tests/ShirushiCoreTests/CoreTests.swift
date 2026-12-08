@@ -405,3 +405,39 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
                                           filled: true, color: .black, stroke: Stroke(width: .w3, unit: 1)))]
     #expect(throws: RenderError.tooLarge(width: 40_050, height: 60)) { try Renderer.flatten(doc) }
 }
+
+// MARK: - 保存した時点の判定（閉じる時の確認）
+
+@Test func exportedPointsSurviveImageReplacement() {
+    let a = whiteCanvas(10, 10).image.cgImage, b = whiteCanvas(20, 20).image.cgImage
+    var p = ExportedPoints()
+    // A を取り込み(1)、描いて(2)保存。B に置き換え(3)
+    p.mark(image: a, state: 1)
+    p.mark(image: a, state: 2)
+    p.mark(image: b, state: 3)
+    #expect(p.isExported(image: b, state: 3))
+    // Undo で A の保存した時点(2)に戻る → 未保存ではない
+    #expect(p.isExported(image: a, state: 2))
+    // 同じ画像では最後に保存した時点だけ。取り込んだ時点(1)へ戻ると未保存
+    #expect(!p.isExported(image: a, state: 1))
+    // A に描いた未保存の状態
+    #expect(!p.isExported(image: a, state: 4))
+}
+
+@Test func saveTargetsFollowTheImage() {
+    let a = whiteCanvas(10, 10).image.cgImage, b = whiteCanvas(20, 20).image.cgImage
+    let x = URL(fileURLWithPath: "/tmp/a.png"), y = URL(fileURLWithPath: "/tmp/b.png")
+    var t = SaveTargets()
+    // A を保存していない → B に置き換えて Y に保存 → Undo で A に戻ると、保存先はない（ダイアログ）
+    t.set(y, for: b)
+    #expect(t.url(for: b) == y)
+    #expect(t.url(for: a) == nil)
+    // A を X に保存していれば、A に戻った時は X
+    t.set(x, for: a)
+    #expect(t.url(for: a) == x)
+    #expect(t.url(for: b) == y)
+    // 同じ画像で保存し直せば、新しい保存先に変わる
+    let z = URL(fileURLWithPath: "/tmp/c.png")
+    t.set(z, for: a)
+    #expect(t.url(for: a) == z)
+}
