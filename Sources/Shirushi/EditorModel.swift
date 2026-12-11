@@ -39,13 +39,24 @@ final class EditorModel: ObservableObject {
         didSet { refreshBaseIfNeeded() }
     }
     @Published var tool: Tool = .arrow {
-        didSet { if tool != .crop { pendingCrop = nil } }
+        didSet {
+            if tool != .crop { pendingCrop = nil }
+            fallBackFromRainbowIfNeeded()
+        }
     }
     @Published var shapeKind: ShapeKind = .rectangle
-    @Published var shapeFilled = false
-    @Published var color: PaletteColor = .pink
+    @Published var shapeFilled = false {
+        didSet { fallBackFromRainbowIfNeeded() }
+    }
+    @Published var color: PaletteColor = .pink {
+        didSet { if color != .rainbow { lastSolidColor = color } }
+    }
+    /// 直前に使った単色。レインボーが使えないツールや形に切り替えた時は、この色に戻す
+    private(set) var lastSolidColor: PaletteColor = .pink
     @Published var width: StrokeWidth = .default
-    @Published var selectedID: UUID?
+    @Published var selectedID: UUID? {
+        didSet { fallBackFromRainbowIfNeeded() }
+    }
     @Published var clipboardHasImage = false
     /// 表示倍率（画像1ピクセル → 何 pt）。nil はウィンドウに合わせる
     @Published var zoom: CGFloat?
@@ -133,8 +144,24 @@ final class EditorModel: ObservableObject {
 
     var selected: Annotation? { selectedID.flatMap { document?.annotation(id: $0) } }
 
+    /// レインボーを選べるか。選択中のオブジェクトがあればそれで、なければツールで決める（矢印と塗りつぶしの図形だけ）
+    var rainbowAvailable: Bool {
+        if let a = selected { return a.supportsRainbow }
+        return tool == .arrow || (tool == .shape && shapeFilled)
+    }
+
+    /// 新しく置くオブジェクトの色。レインボーが使えないものには直前の単色を使う
+    func color(supportingRainbow: Bool) -> PaletteColor {
+        color == .rainbow && !supportingRainbow ? lastSolidColor : color
+    }
+
+    private func fallBackFromRainbowIfNeeded() {
+        if color == .rainbow && !rainbowAvailable { color = lastSolidColor }
+    }
+
     /// 色・太さの変更は、選択中のオブジェクトにも反映する（Skitch と同じ）
     func setColor(_ c: PaletteColor) {
+        if c == .rainbow && !rainbowAvailable { return }
         color = c
         updateSelected(actionName: "色の変更") { $0.withColor(c) }
     }
@@ -149,12 +176,12 @@ final class EditorModel: ObservableObject {
         shapeKind = kind
         shapeFilled = filled
         tool = .shape
+        // 枠のみにしたらレインボーは単色に戻す（形と色の変更は1回の Undo で戻る）
+        let fallback = lastSolidColor
         updateSelected(actionName: "図形の変更") {
-            guard case .shape(var s) = $0 else { return $0 }
-            s.kind = kind
-            s.filled = filled
-            return .shape(s)
+            $0.withShapeStyle(kind: kind, filled: filled, solidFallback: fallback)
         }
+        fallBackFromRainbowIfNeeded()
     }
 
     private func updateSelected(actionName: String, _ change: (Annotation) -> Annotation) {

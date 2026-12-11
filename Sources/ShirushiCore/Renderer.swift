@@ -153,13 +153,40 @@ public enum Renderer {
     public static func drawArrow(_ a: ArrowObject, in ctx: CGContext) {
         ctx.saveGState()
         let k = ArrowGeometry.scale(for: a.stroke)
-        // 下側に薄い灰色の影。影のずれは CTM ではなく基底空間（上向き y・デバイス単位）で指定される
+        // 下側に灰色の影。Skitch（0.35 相当）より濃い 0.7（SPEC 5.9）。
+        // 影のずれは CTM ではなく基底空間（上向き y・デバイス単位）で指定される
         let scale = ctx.ctm.d.magnitude
         ctx.setShadow(offset: CGSize(width: 0, height: -1.5 * k * scale), blur: 2.5 * k * scale,
-                      color: CGColor(gray: 0, alpha: 0.35))
-        ctx.addPath(ArrowGeometry.path(start: a.start, end: a.end, stroke: a.stroke))
-        ctx.setFillColor(a.color.cgColor)
-        ctx.fillPath()
+                      color: CGColor(gray: 0, alpha: 0.7))
+        let path = ArrowGeometry.path(start: a.start, end: a.end, stroke: a.stroke)
+        if a.color == .rainbow {
+            // 切り抜いたグラデーションには影が付かないので、透明レイヤーにまとめて描いてから影を付ける
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            fillRainbow(path, from: a.start, to: a.end, in: ctx)
+            ctx.endTransparencyLayer()
+        } else {
+            ctx.addPath(path)
+            ctx.setFillColor(a.color.cgColor)
+            ctx.fillPath()
+        }
+        ctx.restoreGState()
+    }
+
+    static let rainbowGradient: CGGradient = {
+        let colors = PaletteColor.rainbowColors
+        let locations = colors.indices.map { CGFloat($0) / CGFloat(colors.count - 1) }
+        return CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                          colors: colors as CFArray, locations: locations)!
+    }()
+
+    /// path の内側を、from（赤）から to（紫）へのレインボーで塗る。両端の外側は端の色のまま伸ばす
+    static func fillRainbow(_ path: CGPath, from: CGPoint, to: CGPoint, in ctx: CGContext) {
+        guard !path.isEmpty else { return }
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        ctx.drawLinearGradient(rainbowGradient, start: from, end: to,
+                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         ctx.restoreGState()
     }
 
@@ -175,10 +202,16 @@ public enum Renderer {
         ctx.restoreGState()
     }
 
-    /// 図形: 枠は影なし。塗りつぶしは枠線なしの単色（SPEC 5.9 仮決め）
+    /// 図形: 枠は影なし。塗りつぶしは枠線なしの単色かレインボー（SPEC 5.9 仮決め）
     public static func drawShape(_ s: ShapeObject, in ctx: CGContext) {
+        let path = ShapeGeometry.path(s)
+        if s.filled && s.color == .rainbow {
+            // 始点から終点へ。ドラッグで広げると色の幅も広がる
+            fillRainbow(path, from: s.start, to: s.end, in: ctx)
+            return
+        }
         ctx.saveGState()
-        ctx.addPath(ShapeGeometry.path(s))
+        ctx.addPath(path)
         if s.filled {
             ctx.setFillColor(s.color.cgColor)
             ctx.fillPath()
