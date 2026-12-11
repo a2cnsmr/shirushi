@@ -287,11 +287,13 @@ final class CanvasView: NSView, NSTextViewDelegate {
         let stroke = Stroke(width: model.width, unit: 1 / scale)
         let new: Annotation
         switch model.tool {
-        case .arrow: new = .arrow(ArrowObject(start: p, end: p, color: model.color, stroke: stroke))
-        case .line: new = .line(LineObject(start: p, end: p, color: model.color, stroke: stroke))
-        case .shape: new = .shape(ShapeObject(kind: model.shapeKind, start: p, end: p, filled: model.shapeFilled, color: model.color, stroke: stroke))
+        case .arrow: new = .arrow(ArrowObject(start: p, end: p, color: model.color(supportingRainbow: true), stroke: stroke))
+        case .line: new = .line(LineObject(start: p, end: p, color: model.color(supportingRainbow: false), stroke: stroke))
+        case .shape: new = .shape(ShapeObject(kind: model.shapeKind, start: p, end: p, filled: model.shapeFilled,
+                                              color: model.color(supportingRainbow: model.shapeFilled), stroke: stroke))
         case .text:
-            beginTextEditing(new: TextObject(origin: p, text: "", fontSize: Self.defaultTextPoints / scale, color: model.color))
+            beginTextEditing(new: TextObject(origin: p, text: "", fontSize: Self.defaultTextPoints / scale,
+                                             color: model.color(supportingRainbow: false)))
             return
         case .mosaic, .crop: return
         }

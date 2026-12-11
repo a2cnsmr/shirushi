@@ -441,3 +441,76 @@ func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {
     t.set(z, for: a)
     #expect(t.url(for: a) == z)
 }
+
+// MARK: - レインボー（SPEC 5.3）
+
+func whiteDoc(width: Int, height: Int) -> CanvasState {
+    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    return CanvasState(image: LoadedImage(cgImage: ctx.makeImage()!))
+}
+
+/// 赤（0）から紫（1）までのどのあたりか。色相で見る（赤 0°→ 紫 約280°）
+func rainbowHue(_ p: [UInt8]) -> CGFloat {
+    let c = NSColor(srgbRed: CGFloat(p[0]) / 255, green: CGFloat(p[1]) / 255, blue: CGFloat(p[2]) / 255, alpha: 1)
+    return c.hueComponent * 360
+}
+
+@Test func rainbowArrowRunsRedToVioletAndStretchesWithLength() throws {
+    let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    func render(length: CGFloat) throws -> [UInt8] {
+        var doc = whiteDoc(width: 440, height: 100)
+        doc.annotations = [.arrow(ArrowObject(start: CGPoint(x: 10, y: 50), end: CGPoint(x: 10 + length, y: 50),
+                                              color: .rainbow, stroke: Stroke(width: .w15, unit: 1)))]
+        return rgba(try Renderer.flatten(doc), in: sRGB)
+    }
+    let short = try render(length: 200), long = try render(length: 400)
+    // 根元は赤、先端の近くは紫
+    let root = pixel(long, width: 440, x: 12, y: 50)
+    #expect(root[0] > 230 && root[1] < 80 && root[2] < 40)
+    #expect(rainbowHue(pixel(long, width: 440, x: 400, y: 50)) > 240)
+    // 長さを2倍にすると、同じ色の位置も根元から2倍の距離に移る（色相は一周しない）
+    for f in [0.25, 0.5] as [CGFloat] {
+        let hs = rainbowHue(pixel(short, width: 440, x: Int(10 + 200 * f), y: 50))
+        let hl = rainbowHue(pixel(long, width: 440, x: Int(10 + 400 * f), y: 50))
+        #expect(abs(hs - hl) < 8)
+    }
+    #expect(rainbowHue(pixel(long, width: 440, x: 110, y: 50)) < rainbowHue(pixel(long, width: 440, x: 210, y: 50)))
+    // 下側に影が付く（矢印の外の白が少し暗くなる）
+    let below = pixel(long, width: 440, x: 200, y: 50 + 12)
+    #expect(below[0] < 250 && below[0] == below[1])
+}
+
+@Test func rainbowFilledShapeRunsFromDragStartToEnd() throws {
+    let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    var doc = whiteDoc(width: 300, height: 200)
+    // 右下から左上へドラッグした丸
+    doc.annotations = [.shape(ShapeObject(kind: .oval, start: CGPoint(x: 290, y: 190), end: CGPoint(x: 10, y: 10),
+                                          filled: true, color: .rainbow, stroke: Stroke(width: .w3, unit: 1)))]
+    let out = rgba(try Renderer.flatten(doc), in: sRGB)
+    // 始点側（右下）が赤寄り、終点側（左上）が紫寄り
+    #expect(rainbowHue(pixel(out, width: 300, x: 220, y: 150)) < 60)
+    #expect(rainbowHue(pixel(out, width: 300, x: 80, y: 50)) > 200)
+    // 丸の外（四隅）は元画像の白のまま
+    #expect(pixel(out, width: 300, x: 15, y: 15) == [255, 255, 255, 255])
+    #expect(pixel(out, width: 300, x: 285, y: 185) == [255, 255, 255, 255])
+}
+
+@Test func rainbowOnlyForArrowsAndFilledShapes() {
+    let st = Stroke(width: .w3, unit: 1)
+    let filled = Annotation.shape(ShapeObject(kind: .rectangle, start: .zero, end: CGPoint(x: 50, y: 50),
+                                              filled: true, color: .rainbow, stroke: st))
+    #expect(filled.supportsRainbow)
+    #expect(Annotation.arrow(ArrowObject(start: .zero, end: CGPoint(x: 50, y: 0), color: .red, stroke: st)).supportsRainbow)
+    #expect(!Annotation.line(LineObject(start: .zero, end: CGPoint(x: 50, y: 0), color: .red, stroke: st)).supportsRainbow)
+    #expect(!Annotation.text(TextObject(origin: .zero, text: "a", fontSize: 20, color: .red)).supportsRainbow)
+    // 枠のみにしたら、レインボーは単色に戻る。塗りつぶしのまま形だけ変えるならそのまま
+    let outlined = filled.withShapeStyle(kind: .oval, filled: false, solidFallback: .blue)
+    guard case .shape(let o) = outlined else { Issue.record(); return }
+    #expect(o.kind == .oval && !o.filled && o.color == .blue)
+    #expect(filled.withShapeStyle(kind: .oval, filled: true, solidFallback: .blue).color == .rainbow)
+    #expect(!PaletteColor.solidColors.contains(.rainbow) && PaletteColor.solidColors.count == 8)
+}
+

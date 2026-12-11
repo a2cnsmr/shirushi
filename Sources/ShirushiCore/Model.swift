@@ -4,10 +4,23 @@ import Foundation
 /// Skitch の実測値（SPEC 5.9）に合わせた固定パレット。
 public enum PaletteColor: String, CaseIterable, Codable, Sendable {
     case red, orange, yellow, green, blue, pink, white, black
+    /// 矢印と塗りつぶしの図形だけで使える。始点から終点へ7色がなめらかに変わる（SPEC 5.3）
+    case rainbow
 
+    /// パレットの単色（レインボーを除く）
+    public static let solidColors: [PaletteColor] = allCases.filter { $0 != .rainbow }
+
+    /// レインボーの7色（赤・橙・黄・緑・青・藍・紫。仮決め）。始点から終点へ等間隔に並べる
+    public static let rainbowColors: [CGColor] = [
+        (0xFF, 0x25, 0x00), (0xFF, 0x94, 0x1B), (0xFF, 0xF6, 0x00), (0x00, 0xE6, 0x00),
+        (0x19, 0x8F, 0xFF), (0x3A, 0x3A, 0xD6), (0xA0, 0x30, 0xE0),
+    ].map { CGColor(srgbRed: CGFloat($0.0) / 255, green: CGFloat($0.1) / 255, blue: CGFloat($0.2) / 255, alpha: 1) }
+
+    /// 単色として描く時の色。レインボーは、対象外のオブジェクトに入っていた時の代わりとして赤を返す
     public var cgColor: CGColor {
         let (r, g, b): (CGFloat, CGFloat, CGFloat)
         switch self {
+        case .rainbow: return PaletteColor.red.cgColor
         case .red: (r, g, b) = (0xFF, 0x25, 0x00)
         case .orange: (r, g, b) = (0xFF, 0x94, 0x1B)
         case .yellow: (r, g, b) = (0xFF, 0xF6, 0x00)
@@ -30,6 +43,7 @@ public enum PaletteColor: String, CaseIterable, Codable, Sendable {
         case .pink: "ピンク"
         case .white: "白"
         case .black: "黒"
+        case .rainbow: "レインボー"
         }
     }
 
@@ -177,6 +191,24 @@ public enum Annotation: Equatable, Codable, Sendable {
         case .shape(var s): s.id = UUID(); return .shape(s)
         case .text(var t): t.id = UUID(); return .text(t)
         }
+    }
+
+    /// レインボーで描けるのは矢印と塗りつぶしの図形だけ
+    public var supportsRainbow: Bool {
+        switch self {
+        case .arrow: true
+        case .shape(let s): s.filled
+        case .line, .text: false
+        }
+    }
+
+    /// 図形の形と塗りつぶしを変える。レインボーの図形を枠のみにしたら、色を solidFallback に戻す
+    public func withShapeStyle(kind: ShapeKind, filled: Bool, solidFallback: PaletteColor) -> Annotation {
+        guard case .shape(var s) = self else { return self }
+        s.kind = kind
+        s.filled = filled
+        if !filled && s.color == .rainbow { s.color = solidFallback }
+        return .shape(s)
     }
 
     public func withColor(_ c: PaletteColor) -> Annotation {

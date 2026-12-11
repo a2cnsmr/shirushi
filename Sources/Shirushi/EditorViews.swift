@@ -109,7 +109,7 @@ struct ToolbarView: View {
             Spacer()
             Divider().frame(width: 36)
             Button { showColors.toggle() } label: {
-                Circle().fill(Color(cgColor: model.color.cgColor))
+                Circle().fill(model.color.swatch)
                     .overlay(Circle().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
                     .frame(width: 22, height: 22)
                     .frame(width: 36, height: 32)
@@ -169,7 +169,7 @@ struct ToolbarView: View {
                             model.setShapeStyle(kind: k, filled: filled)
                             showShapes = false
                         } label: {
-                            ShapeSample(kind: k, filled: filled, color: Color(cgColor: model.color.cgColor))
+                            ShapeSample(kind: k, filled: filled, style: model.color(supportingRainbow: filled).swatch)
                                 .frame(width: 34, height: 26)
                                 .padding(6)
                                 .background(RoundedRectangle(cornerRadius: 6)
@@ -187,12 +187,13 @@ struct ToolbarView: View {
 
     private var colorGrid: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: 4), spacing: 8) {
-            ForEach(PaletteColor.allCases, id: \.self) { c in
+            // レインボーは矢印と塗りつぶしの図形の時だけ出す（SPEC 5.3）
+            ForEach(PaletteColor.solidColors + (model.rainbowAvailable ? [.rainbow] : []), id: \.self) { c in
                 Button {
                     model.setColor(c)
                     showColors = false
                 } label: {
-                    Circle().fill(Color(cgColor: c.cgColor))
+                    Circle().fill(c.swatch)
                         .overlay(Circle().stroke(model.color == c ? Color.accentColor : Color.secondary.opacity(0.5),
                                                  lineWidth: model.color == c ? 3 : 1))
                         .frame(width: 26, height: 26)
@@ -212,7 +213,7 @@ struct ToolbarView: View {
                     showWidths = false
                 } label: {
                     HStack {
-                        Capsule().fill(Color(cgColor: model.color.cgColor))
+                        Capsule().fill(model.color.swatch)
                             .frame(width: 90, height: min(w.points, 24))
                         Text("\(w.rawValue)").monospacedDigit().frame(width: 24, alignment: .trailing)
                     }
@@ -265,7 +266,7 @@ struct CanvasRepresentable: NSViewRepresentable {
 struct ShapeSample: View {
     let kind: ShapeKind
     let filled: Bool
-    let color: Color
+    let style: AnyShapeStyle
 
     var body: some View {
         switch kind {
@@ -278,9 +279,18 @@ struct ShapeSample: View {
     @ViewBuilder
     private func styled<S: InsettableShape>(_ shape: S) -> some View {
         if filled {
-            shape.fill(color)
+            shape.fill(style)
         } else {
-            shape.inset(by: 1).stroke(color, lineWidth: 2.5)
+            shape.inset(by: 1).stroke(style, lineWidth: 2.5)
         }
+    }
+}
+
+extension PaletteColor {
+    /// パレットなどに出す見本。レインボーは左から右へのグラデーション
+    var swatch: AnyShapeStyle {
+        guard self == .rainbow else { return AnyShapeStyle(Color(cgColor: cgColor)) }
+        return AnyShapeStyle(LinearGradient(colors: PaletteColor.rainbowColors.map { Color(cgColor: $0) },
+                                            startPoint: .leading, endPoint: .trailing))
     }
 }
