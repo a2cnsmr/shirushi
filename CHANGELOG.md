@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/a2cnsmr/shirushi/compare/v0.2.0...v0.3.0) (2026-12-11)
+
+
+### 新機能
+
+* 矢印と塗りつぶしの図形にレインボーの色を追加し、矢印の影を濃くする ([#10](https://github.com/a2cnsmr/shirushi/issues/10)) ([13a917d](https://github.com/a2cnsmr/shirushi/commit/13a917d92ea850d4b2796be1f4e279c8e65dd907))
+
 ## [0.2.0](https://github.com/a2cnsmr/shirushi/compare/v0.1.0...v0.2.0) (2026-12-08)
 
 
