@@ -1,5 +1,9 @@
 # Shirushi
 
+[![release](https://img.shields.io/github/v/release/a2cnsmr/shirushi?label=release)](https://github.com/a2cnsmr/shirushi/releases/latest)
+[![license](https://img.shields.io/github/license/a2cnsmr/shirushi)](LICENSE)
+![macOS](https://img.shields.io/badge/macOS-26%2B%20%C2%B7%20Apple%20Silicon-black?logo=apple)
+
 スクリーンショットに、しるしを。
 
 クリップボードのスクリーンショットを貼り付けて、矢印・文字・図形・直線・モザイクを描き込み、
