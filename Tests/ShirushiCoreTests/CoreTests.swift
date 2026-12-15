@@ -259,6 +259,18 @@ func recovered(_ truth: String, _ got: String) -> Double {
     #expect(mixed.path.boundingBox.height > one.path.boundingBox.height * 2.5)
 }
 
+// 日本語の行だけ行間が広がると、入力欄の文字と縁取りがずれる（改行後の未確定の文字で発覚）
+@Test func everyLineHasTheSameHeight() {
+    let lh = TextStyle.lineHeight(for: 20)
+    let jp = TextStyle.glyphPath(text: "あいう\nかきく\nさしす", fontSize: 20)
+    let en = TextStyle.glyphPath(text: "abc\ndef\nghi", fontSize: 20)
+    #expect(jp.size.height == ceil(lh * 3))
+    #expect(en.size.height == jp.size.height)
+    // 3行目の文字の下端が、3行目の中に収まっている
+    #expect(jp.path.boundingBox.maxY <= lh * 3)
+    #expect(jp.path.boundingBox.maxY > lh * 2.5)
+}
+
 // MARK: - MVP: 図形・トリミング・ハンドル・コピー
 
 func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {

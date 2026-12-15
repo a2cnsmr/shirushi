@@ -105,24 +105,41 @@ public enum TextStyle {
 
     public static func padding(for fontSize: CGFloat) -> CGFloat { fontSize * 0.12 }
 
+    /// 行の高さ（文字サイズ比）。どの行も同じ高さにする
+    public static let lineHeightRatio: CGFloat = 1.3
+
+    public static func lineHeight(for fontSize: CGFloat) -> CGFloat { fontSize * lineHeightRatio }
+
+    /// 行の高さを固定する段落スタイル。入力欄（NSTextView）にも同じものを使う
+    public static func paragraphStyle(fontSize: CGFloat) -> NSParagraphStyle {
+        let ps = NSMutableParagraphStyle()
+        ps.minimumLineHeight = lineHeight(for: fontSize)
+        ps.maximumLineHeight = lineHeight(for: fontSize)
+        return ps
+    }
+
     /// 文字の輪郭（左上原点・下向き y。原点は文字領域の左上で、余白を含まない）と、その大きさ。
     /// 縁取りを丸い角で描くため、文字をパスにして扱う（文字の属性での縁取りは角が尖ってトゲが出る）。
+    /// 行の位置は入力欄（TextKit 2）に合わせて自分で決める。CoreText に任せると、日本語の行だけ
+    /// 代替フォント（ヒラギノ丸ゴ）の行間が足されて、入力中の文字と縁取りが行ごとにずれていく。
+    /// TextKit 2 は高さを固定した行で、ベースラインを行の下端から descent だけ上に置く
     public static func glyphPath(text: String, fontSize: CGFloat, wrapWidth: CGFloat? = nil) -> (path: CGPath, size: CGSize) {
-        let str = NSAttributedString(string: text.isEmpty ? " " : text, attributes: [.font: font(size: fontSize)])
+        let f = font(size: fontSize)
+        let str = NSAttributedString(string: text.isEmpty ? " " : text,
+                                     attributes: [.font: f, .paragraphStyle: paragraphStyle(fontSize: fontSize)])
         let setter = CTFramesetterCreateWithAttributedString(str)
         let limit = wrapWidth.map { max($0, fontSize) } ?? 1e6
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil, CGSize(width: limit, height: 1e6), nil)
-        let size = CGSize(width: wrapWidth.map { max($0, fontSize) } ?? ceil(fit.width), height: ceil(fit.height))
-        // 最終行が欠けないよう、枠の高さには余裕を持たせる（上端基準なので位置は変わらない）
-        let frameHeight = size.height + fontSize
+        // 行の分け方（折り返し）だけを CoreText に任せる。高さは行数から決めるので枠は十分に大きく取る
         let frame = CTFramesetterCreateFrame(setter, CFRange(),
-                                             CGPath(rect: CGRect(x: 0, y: 0, width: wrapWidth == nil ? size.width + 1 : size.width, height: frameHeight), transform: nil), nil)
+                                             CGPath(rect: CGRect(x: 0, y: 0, width: wrapWidth == nil ? ceil(fit.width) + 1 : limit, height: 1e6), transform: nil), nil)
         let lines = CTFrameGetLines(frame) as! [CTLine]
         var origins = [CGPoint](repeating: .zero, count: lines.count)
         CTFrameGetLineOrigins(frame, CFRange(), &origins)
+        let lh = lineHeight(for: fontSize)
         let path = CGMutablePath()
-        let flip = CGAffineTransform(translationX: 0, y: frameHeight).scaledBy(x: 1, y: -1)
-        for (line, lo) in zip(lines, origins) {
+        for (i, (line, lo)) in zip(lines, origins).enumerated() {
+            let baseline = lh * CGFloat(i + 1) + f.descender // descender は負
             for run in CTLineGetGlyphRuns(line) as! [CTRun] {
                 let attrs = CTRunGetAttributes(run) as NSDictionary
                 let runFont = attrs[kCTFontAttributeName] as! CTFont
@@ -132,11 +149,14 @@ public enum TextStyle {
                 CTRunGetGlyphs(run, CFRange(), &glyphs)
                 CTRunGetPositions(run, CFRange(), &pos)
                 for k in 0..<n {
-                    var t = CGAffineTransform(translationX: lo.x + pos[k].x, y: lo.y + pos[k].y).concatenating(flip)
+                    // 上向き y の輪郭を反転して、下向き y のベースラインに置く
+                    var t = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: lo.x + pos[k].x, ty: baseline - pos[k].y)
                     if let g = CTFontCreatePathForGlyph(runFont, glyphs[k], &t) { path.addPath(g) }
                 }
             }
         }
+        let size = CGSize(width: wrapWidth.map { max($0, fontSize) } ?? ceil(fit.width),
+                          height: ceil(lh * CGFloat(max(lines.count, 1))))
         return (path, size)
     }
 

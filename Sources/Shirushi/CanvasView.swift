@@ -475,10 +475,14 @@ final class CanvasView: NSView, NSTextViewDelegate {
             tv.textContainer?.widthTracksTextView = false
             tv.textContainer?.containerSize = CGSize(width: 1e6, height: 1e6)
         }
-        tv.minSize = CGSize(width: max(20, fontPt), height: fontPt * 1.3)
+        tv.minSize = CGSize(width: max(20, fontPt), height: TextStyle.lineHeight(for: fontPt))
         tv.maxSize = CGSize(width: 1e6, height: 1e6)
         tv.font = TextStyle.font(size: fontPt)
         tv.textColor = NSColor(cgColor: t.color.cgColor)
+        // 行の高さを縁取り（TextStyle.glyphPath）と揃える。揃えないと日本語の行で縁取りがずれる
+        let ps = TextStyle.paragraphStyle(fontSize: fontPt)
+        tv.defaultParagraphStyle = ps
+        tv.typingAttributes[.paragraphStyle] = ps
         tv.insertionPointColor = NSColor(cgColor: t.color.cgColor) ?? .systemPink
         tv.string = t.text
         let pad = TextStyle.padding(for: t.fontSize) * scale
