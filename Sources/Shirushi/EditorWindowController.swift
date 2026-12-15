@@ -38,6 +38,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         if model.document == nil { model.checkClipboardWithoutReading() }
+        model.syncFontPanel() // フォントパネルは全ウィンドウで共通なので、前に出たウィンドウのフォントを見せる
     }
 
     func windowWillClose(_ notification: Notification) { onClose?() }
@@ -174,6 +175,28 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc func delete(_ sender: Any?) { _ = model.deleteSelected() }
+
+    // MARK: - フォント（フォーマットメニュー）
+
+    @objc func showFontPanel(_ sender: Any?) {
+        model.syncFontPanel()
+        NSFontManager.shared.orderFrontFontPanel(sender)
+    }
+
+    @objc func useStandardFont(_ sender: Any?) { model.setFont(name: nil) }
+
+    /// フォントパネルで書体を選んだ時に届く。大きさはハンドルで変えるので、書体だけを使う
+    @objc func changeFont(_ sender: Any?) {
+        let fm = sender as? NSFontManager ?? .shared
+        let font = fm.convert(TextStyle.font(size: 22, name: model.fontName))
+        // 「.」で始まる名前はシステムフォント（名前では作り直せない）なので、標準として扱う
+        model.setFont(name: font.fontName.hasPrefix(".") ? nil : font.fontName)
+    }
+
+    /// フォントパネルには書体の選択だけを出す（文字の色・下線・影などは使わない）
+    @objc func validModesForFontPanel(_ fontPanel: NSFontPanel) -> NSFontPanel.ModeMask {
+        [.face, .collection]
+    }
 
     // MARK: - 表示
 

@@ -224,18 +224,6 @@ public enum Renderer {
         ctx.restoreGState()
     }
 
-    /// 入力中のテキストの縁取りだけを描く（本体は入力欄が描く）
-    public static func drawTextOutline(text: String, fontSize: CGFloat, wrapWidth: CGFloat?, color: PaletteColor,
-                                       origin: CGPoint, in ctx: CGContext) {
-        guard !text.isEmpty else { return }
-        let pad = TextStyle.padding(for: fontSize)
-        let glyphs = TextStyle.glyphPath(text: text, fontSize: fontSize, wrapWidth: wrapWidth).path
-        ctx.saveGState()
-        ctx.translateBy(x: origin.x + pad, y: origin.y + pad)
-        outlinePass(glyphs, fontSize: fontSize, color: color, in: ctx)
-        ctx.restoreGState()
-    }
-
     static func outlinePass(_ glyphs: CGPath, fontSize: CGFloat, color: PaletteColor, in ctx: CGContext) {
         let scale = ctx.ctm.d.magnitude
         ctx.saveGState()
@@ -254,7 +242,7 @@ public enum Renderer {
     public static func drawText(_ t: TextObject, in ctx: CGContext) {
         guard !t.text.isEmpty else { return }
         let pad = TextStyle.padding(for: t.fontSize)
-        let glyphs = TextStyle.glyphPath(text: t.text, fontSize: t.fontSize, wrapWidth: t.wrapWidth).path
+        let glyphs = TextStyle.glyphPath(text: t.text, fontSize: t.fontSize, fontName: t.fontName, wrapWidth: t.wrapWidth).path
         ctx.saveGState()
         ctx.translateBy(x: t.origin.x + pad, y: t.origin.y + pad)
         // 1回目: 縁取り＋影（丸い角で太く塗る）

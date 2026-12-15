@@ -88,9 +88,17 @@ public enum Geometry {
 
 /// テキストの書体と輪郭。描画・当たり判定・入力中の表示で同じものを使う。
 public enum TextStyle {
-    public static func font(size: CGFloat) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: .heavy)
-        var desc = base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor
+    /// name はフォントの PostScript 名。nil や見つからない名前なら標準（丸ゴシックの極太）
+    public static func font(size: CGFloat, name: String? = nil) -> NSFont {
+        let base: NSFont
+        var desc: NSFontDescriptor
+        if let name, let f = NSFont(name: name, size: size) {
+            base = f
+            desc = f.fontDescriptor
+        } else {
+            base = NSFont.systemFont(ofSize: size, weight: .heavy)
+            desc = base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor
+        }
         // 日本語は丸ゴシックで代替表示する
         desc = desc.addingAttributes([
             .cascadeList: [NSFontDescriptor(name: "HiraMaruProN-W4", size: size)],
@@ -123,8 +131,9 @@ public enum TextStyle {
     /// 行の位置は入力欄（TextKit 2）に合わせて自分で決める。CoreText に任せると、日本語の行だけ
     /// 代替フォント（ヒラギノ丸ゴ）の行間が足されて、入力中の文字と縁取りが行ごとにずれていく。
     /// TextKit 2 は高さを固定した行で、ベースラインを行の下端から descent だけ上に置く
-    public static func glyphPath(text: String, fontSize: CGFloat, wrapWidth: CGFloat? = nil) -> (path: CGPath, size: CGSize) {
-        let f = font(size: fontSize)
+    public static func glyphPath(text: String, fontSize: CGFloat, fontName: String? = nil,
+                                 wrapWidth: CGFloat? = nil) -> (path: CGPath, size: CGSize) {
+        let f = font(size: fontSize, name: fontName)
         let str = NSAttributedString(string: text.isEmpty ? " " : text,
                                      attributes: [.font: f, .paragraphStyle: paragraphStyle(fontSize: fontSize)])
         let setter = CTFramesetterCreateWithAttributedString(str)
@@ -162,7 +171,7 @@ public enum TextStyle {
 
     /// 余白を含む文字領域
     public static func bounds(of t: TextObject) -> CGRect {
-        let size = glyphPath(text: t.text, fontSize: t.fontSize, wrapWidth: t.wrapWidth).size
+        let size = glyphPath(text: t.text, fontSize: t.fontSize, fontName: t.fontName, wrapWidth: t.wrapWidth).size
         let pad = padding(for: t.fontSize)
         return CGRect(x: t.origin.x, y: t.origin.y, width: size.width + pad * 2, height: size.height + pad * 2)
     }

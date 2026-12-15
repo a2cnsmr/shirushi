@@ -52,6 +52,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         self.model = model
         super.init(frame: .zero)
         model.finishPendingEdits = { [weak self] in self?.endTextEditing() }
+        model.changeFontOfEditingText = { [weak self] name in self?.setEditingFont(name) ?? false }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -181,12 +182,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
         ctx.scaleBy(x: 1, y: -1)
         ctx.draw(base, in: d.fullRect)
         ctx.restoreGState()
+        // 入力中のテキストは入力欄だけが描く。縁取りは入力の終了後に付く。
+        // 入力欄と縁取りは別の仕組みで行を並べるため、書体や変換中の文字によっては位置が揃わない
         Renderer.drawAnnotations(d.annotations.filter { $0.id != editing?.id }, in: ctx)
-        // 入力中のテキストは、縁取りだけ先に描く（本体は入力欄が上に描く）
-        if let tv = textView, let e = editing, case .text(let t)? = d.annotation(id: e.id) {
-            Renderer.drawTextOutline(text: tv.string, fontSize: t.fontSize, wrapWidth: t.wrapWidth, color: t.color,
-                                     origin: t.origin, in: ctx)
-        }
         ctx.restoreGState()
 
         if case .mosaic(let o, let c) = drag { dashed(toView(rectBetween(o, c))) }
@@ -293,7 +291,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
                                               color: model.color(supportingRainbow: model.shapeFilled), stroke: stroke))
         case .text:
             beginTextEditing(new: TextObject(origin: p, text: "", fontSize: Self.defaultTextPoints / scale,
-                                             color: model.color(supportingRainbow: false)))
+                                             color: model.color(supportingRainbow: false), fontName: model.fontName))
             return
         case .mosaic, .crop: return
         }
@@ -465,6 +463,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         tv.isVerticallyResizable = true
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainerInset = .zero
+        // フォント自身の行間（ヒラギノなど）を足さない。行の高さは段落スタイルで固定する
+        tv.textLayoutManager?.usesFontLeading = false
         let fontPt = t.fontSize * scale
         if let w = t.wrapWidth {
             tv.isHorizontallyResizable = false
@@ -477,7 +477,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         }
         tv.minSize = CGSize(width: max(20, fontPt), height: TextStyle.lineHeight(for: fontPt))
         tv.maxSize = CGSize(width: 1e6, height: 1e6)
-        tv.font = TextStyle.font(size: fontPt)
+        tv.font = TextStyle.font(size: fontPt, name: t.fontName)
         tv.textColor = NSColor(cgColor: t.color.cgColor)
         // 行の高さを縁取り（TextStyle.glyphPath）と揃える。揃えないと日本語の行で縁取りがずれる
         let ps = TextStyle.paragraphStyle(fontSize: fontPt)
@@ -494,6 +494,23 @@ final class CanvasView: NSView, NSTextViewDelegate {
         window?.makeFirstResponder(tv)
         tv.selectAll(nil)
         needsDisplay = true
+    }
+
+    /// 入力中のテキストのフォントを変える。文書には入力の終了時に、文字と一緒に確定する
+    private func setEditingFont(_ name: String?) -> Bool {
+        guard let tv = textView, let e = editing, let d = doc, case .text(var t)? = d.annotation(id: e.id) else { return false }
+        t.fontName = name
+        var nd = d
+        nd.replace(.text(t))
+        model.setLive(nd)
+        let fontPt = t.fontSize * scale
+        tv.font = TextStyle.font(size: fontPt, name: name)
+        let ps = TextStyle.paragraphStyle(fontSize: fontPt)
+        tv.textStorage?.addAttribute(.paragraphStyle, value: ps, range: NSRange(location: 0, length: tv.textStorage?.length ?? 0))
+        tv.typingAttributes[.paragraphStyle] = ps
+        tv.resizeToContent()
+        needsDisplay = true
+        return true
     }
 
     func textDidChange(_ notification: Notification) {
@@ -559,14 +576,31 @@ final class CanvasTextView: NSTextView {
     }
 
     // 変換中（未確定）の文字の変化では textDidChange が呼ばれないため、ここでも大きさを合わせる
+    // 入力メソッドが渡す変換中の文字（NSAttributedString）には段落スタイルが付いていない。
+    // そのままだと行の高さがフォント本来の値（行間込み）に戻り、縁取りとずれるので、固定の段落スタイルを付ける
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        var marked = string
+        if let a = string as? NSAttributedString, let ps = defaultParagraphStyle {
+            let m = NSMutableAttributedString(attributedString: a)
+            m.addAttribute(.paragraphStyle, value: ps, range: NSRange(location: 0, length: m.length))
+            marked = m
+        }
+        super.setMarkedText(marked, selectedRange: selectedRange, replacementRange: replacementRange)
         onResizeNeeded?()
     }
 
     override func unmarkText() {
         super.unmarkText()
         onResizeNeeded?()
+    }
+
+    /// フォントパネルの書体の変更は、入力欄で処理せずウィンドウに任せる（テキスト全体のフォントとして扱う）
+    override func changeFont(_ sender: Any?) {
+        nextResponder?.tryToPerform(#selector(EditorWindowController.changeFont(_:)), with: sender)
+    }
+
+    @objc func validModesForFontPanel(_ fontPanel: NSFontPanel) -> NSFontPanel.ModeMask {
+        [.face, .collection]
     }
 
     /// Esc（変換中でない時）で入力を終了
