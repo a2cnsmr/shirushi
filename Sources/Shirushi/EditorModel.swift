@@ -54,6 +54,10 @@ final class EditorModel: ObservableObject {
     /// 直前に使った単色。レインボーが使えないツールや形に切り替えた時は、この色に戻す
     private(set) var lastSolidColor: PaletteColor = .pink
     @Published var width: StrokeWidth = .default
+    /// テキストのフォント（PostScript 名）。nil は標準の丸ゴシック
+    @Published var fontName: String? {
+        didSet { syncFontPanel() }
+    }
     @Published var selectedID: UUID? {
         didSet { fallBackFromRainbowIfNeeded() }
     }
@@ -87,6 +91,9 @@ final class EditorModel: ObservableObject {
     /// 入力中の文字などを文書に確定させる（キャンバスが設定する）。
     /// 書き出し・閉じる・終了の前に呼び、画面に見えている内容と文書を一致させる
     var finishPendingEdits: (() -> Void)?
+
+    /// 入力中のテキストのフォントを変える（キャンバスが設定する）。入力中でなければ false
+    var changeFontOfEditingText: ((String?) -> Bool)?
 
     var hasUnexportedChanges: Bool { document.map { !exported.isExported(image: $0.image.cgImage, state: stateID) } ?? false }
 
@@ -171,6 +178,23 @@ final class EditorModel: ObservableObject {
         updateSelected(actionName: "太さの変更") { $0.withWidth(w) }
     }
 
+    /// フォントを選ぶ。入力中のテキストか選択中のテキストにも反映する（色と同じ）。
+    /// 何も選んでいなければ、次に置くテキストのフォントになる
+    func setFont(name: String?) {
+        fontName = name
+        if changeFontOfEditingText?(name) == true { return }
+        updateSelected(actionName: "フォントの変更") {
+            guard case .text(var t) = $0 else { return $0 }
+            t.fontName = name
+            return .text(t)
+        }
+    }
+
+    /// フォントパネルの表示を今のフォントに合わせる
+    func syncFontPanel() {
+        NSFontManager.shared.setSelectedFont(TextStyle.font(size: 22, name: fontName), isMultiple: false)
+    }
+
     /// 図形の形と塗りつぶしを選ぶ。選択中の図形にも反映する
     func setShapeStyle(kind: ShapeKind, filled: Bool) {
         shapeKind = kind
@@ -200,7 +224,7 @@ final class EditorModel: ObservableObject {
         case .arrow(let ar): width = ar.stroke.width
         case .line(let l): width = l.stroke.width
         case .shape(let s): width = s.stroke.width; shapeKind = s.kind; shapeFilled = s.filled
-        case .text: break
+        case .text(let t): fontName = t.fontName
         }
     }
 

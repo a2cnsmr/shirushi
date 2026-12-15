@@ -152,6 +152,13 @@ enum MainMenu {
         edit.addItem(withTitle: "すべてを選択", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         add(edit, title: "編集", to: main)
 
+        let format = NSMenu(title: "フォーマット")
+        let font = NSMenu(title: "フォント")
+        font.addItem(withTitle: "フォントを表示", action: #selector(EditorWindowController.showFontPanel(_:)), keyEquivalent: "t")
+        font.addItem(withTitle: "標準のフォントに戻す", action: #selector(EditorWindowController.useStandardFont(_:)), keyEquivalent: "")
+        add(font, title: "フォント", to: format)
+        add(format, title: "フォーマット", to: main)
+
         let view = NSMenu(title: "表示")
         view.addItem(withTitle: "拡大", action: #selector(EditorWindowController.zoomIn(_:)), keyEquivalent: "+")
         view.addItem(withTitle: "縮小", action: #selector(EditorWindowController.zoomOut(_:)), keyEquivalent: "-")

@@ -271,6 +271,30 @@ func recovered(_ truth: String, _ got: String) -> Double {
     #expect(jp.path.boundingBox.maxY > lh * 2.5)
 }
 
+// MARK: - フォントの選択
+
+@Test func textUsesChosenFontWithSameLineHeight() {
+    let std = TextStyle.glyphPath(text: "Agy\nあいう", fontSize: 20)
+    let futura = TextStyle.glyphPath(text: "Agy\nあいう", fontSize: 20, fontName: "Futura-Bold")
+    #expect(futura.path.boundingBox != std.path.boundingBox)
+    #expect(futura.size.height == std.size.height)
+    // 見つからない名前は標準のフォント
+    let unknown = TextStyle.glyphPath(text: "Agy\nあいう", fontSize: 20, fontName: "NoSuchFont-XYZ")
+    #expect(unknown.path.boundingBox == std.path.boundingBox)
+}
+
+@Test func textWithoutFontNameStillDecodes() throws {
+    // フォントを選べるようになる前にコピーしたテキスト
+    let t = TextObject(origin: .zero, text: "a", fontSize: 20, color: .red)
+    var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(t)) as! [String: Any]
+    json.removeValue(forKey: "fontName")
+    let old = try JSONDecoder().decode(TextObject.self, from: JSONSerialization.data(withJSONObject: json))
+    #expect(old.fontName == nil)
+    var named = t
+    named.fontName = "Futura-Bold"
+    #expect(try JSONDecoder().decode(TextObject.self, from: JSONEncoder().encode(named)).fontName == "Futura-Bold")
+}
+
 // MARK: - MVP: 図形・トリミング・ハンドル・コピー
 
 func whiteCanvas(_ w: Int, _ h: Int) -> CanvasState {

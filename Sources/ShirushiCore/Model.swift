@@ -143,9 +143,13 @@ public struct TextObject: Equatable, Codable, Sendable {
     /// 折り返し幅（画像ピクセル）。nil なら改行でのみ折り返す
     public var wrapWidth: CGFloat?
     public var color: PaletteColor
+    /// フォントの PostScript 名。nil なら標準（丸ゴシックの極太）。日本語の文字がない書体では日本語を丸ゴシックで出す
+    public var fontName: String?
 
-    public init(origin: CGPoint, text: String, fontSize: CGFloat, wrapWidth: CGFloat? = nil, color: PaletteColor) {
+    public init(origin: CGPoint, text: String, fontSize: CGFloat, wrapWidth: CGFloat? = nil, color: PaletteColor,
+                fontName: String? = nil) {
         self.origin = origin; self.text = text; self.fontSize = fontSize; self.wrapWidth = wrapWidth; self.color = color
+        self.fontName = fontName
     }
 }
 
