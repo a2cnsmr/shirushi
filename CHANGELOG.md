@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/a2cnsmr/shirushi/compare/v0.3.0...v0.4.0) (2026-12-15)
+
+
+### 新機能
+
+* テキストのフォントを選べるようにする ([#15](https://github.com/a2cnsmr/shirushi/issues/15)) ([dc26eec](https://github.com/a2cnsmr/shirushi/commit/dc26eec2a7323ccde0a2ea86f1a3a00962a5f355))
+
+
+### 不具合の修正
+
+* 改行後の入力中の文字と縁取りの位置がずれないようにする ([#13](https://github.com/a2cnsmr/shirushi/issues/13)) ([46eae6a](https://github.com/a2cnsmr/shirushi/commit/46eae6a35ce77459bdc67db4e3af8d5cbadafe6b))
+
 ## [0.3.0](https://github.com/a2cnsmr/shirushi/compare/v0.2.0...v0.3.0) (2026-12-11)
 
 
